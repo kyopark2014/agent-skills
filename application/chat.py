@@ -778,6 +778,8 @@ def get_max_output_tokens(model_id: str = "") -> int:
     mid = (model_id or "").lower()
     if is_fable_model(model_id):
         return 128000
+    if "ergo" in mid:
+        return 128000
     if "claude-sonnet-5" in mid or "claude-5-sonnet" in mid:
         return 128000
     if "claude-opus-5" in mid or "claude-5-opus" in mid:
@@ -842,6 +844,27 @@ def _build_kimi_chat(profile: dict, max_output_tokens: int):
     )
 
 
+def _build_ergo_chat(profile: dict, max_output_tokens: int):
+    """Amazon Ergo via Bedrock Converse with outputConfig.effort."""
+    bedrock_region = profile["bedrock_region"]
+    model_id = profile["model_id"]
+    boto3_bedrock = boto3.client(
+        service_name="bedrock-runtime",
+        region_name=bedrock_region,
+        config=Config(retries={"max_attempts": 30}),
+    )
+    converse_chat = ChatBedrockConverse(
+        model_id=model_id,
+        client=boto3_bedrock,
+        max_tokens=max_output_tokens,
+        region_name=bedrock_region,
+        provider="amazon",
+        output_config={"effort": "high"},
+    )
+    converse_chat.streaming = False
+    return converse_chat
+
+
 def _build_llm_gateway_chat(profile: dict, max_output_tokens: int):
     """Build chat model via LiteLLM gateway (ChatAnthropic / ChatOpenAI)."""
     settings = _llm_gateway_settings()
@@ -869,8 +892,8 @@ def _build_llm_gateway_chat(profile: dict, max_output_tokens: int):
         model_kind,
     )
 
-    # Kimi K3 is not on the LiteLLM gateway; get_chat falls through to Bedrock.
-    if model_kind == "kimi":
+    # Kimi K3 / Amazon Ergo are not on the LiteLLM gateway; get_chat falls through to Bedrock.
+    if model_kind in ("kimi", "ergo"):
         return None
 
     if model_kind == "openai":
@@ -921,6 +944,8 @@ def get_chat():
     bedrock_region = profile['bedrock_region']
     if model_type == 'claude':
         maxOutputTokens = get_max_output_tokens(modelId)
+    elif model_type == 'ergo':
+        maxOutputTokens = get_max_output_tokens(modelId)
     elif model_type == 'kimi':
         maxOutputTokens = 16384
     else:
@@ -944,6 +969,9 @@ def get_chat():
 
     if profile["model_type"] == "kimi":
         return _build_kimi_chat(profile, maxOutputTokens)
+
+    if profile["model_type"] == "ergo":
+        return _build_ergo_chat(profile, maxOutputTokens)
 
     guardrail_cfg = _guardrail_config()
     if guardrail_cfg and profile["model_type"] in ("claude", "nova"):

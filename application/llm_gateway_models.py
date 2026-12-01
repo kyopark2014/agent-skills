@@ -29,11 +29,12 @@ LLM_GATEWAY_MODEL_MAP: dict[str, str] = {
     "OpenAI GPT 5.6 Terra": "gpt-5.6-terra",
     "OpenAI GPT 5.6 Luna": "gpt-5.6-luna",
     "Kimi K3": "kimi-k3",
+    "Amazon Ergo": "amazon-ergo",
 }
 
 # Shown in the UI even when the LiteLLM gateway does not host them.
-# Chat routes these through Bedrock (see chat._build_kimi_chat), not the gateway.
-BEDROCK_DIRECT_UI_MODELS = ("Kimi K3",)
+# Chat routes these through Bedrock (see chat._build_kimi_chat / _build_ergo_chat), not the gateway.
+BEDROCK_DIRECT_UI_MODELS = ("Kimi K3", "Amazon Ergo")
 
 
 def ui_models_for_gateway_ids(

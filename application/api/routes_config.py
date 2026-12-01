@@ -50,6 +50,7 @@ MODELS = [
     "OpenAI OSS 120B",
     "OpenAI OSS 20B",
     "Kimi K3",
+    "Amazon Ergo",
 ]
 
 DEFAULT_MODEL = "Claude 5.0 Sonnet"
