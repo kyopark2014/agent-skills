@@ -782,7 +782,7 @@ def get_max_output_tokens(model_id: str = "") -> int:
         return 128000
     if "claude-opus-5" in mid or "claude-5-opus" in mid:
         return 128000
-    if "claude-opus-4-6" in mid:
+    if "claude-opus-4-6" in mid or "claude-opus-4-7" in mid:
         return 128000
     if "claude-opus-4-5" in mid:
         return 64000
@@ -2459,7 +2459,19 @@ async def create_agent(
 
     tools.extend(skill.get_skill_tools())
 
-    skill_info = skill.get_skill_info(skill_list)
+    # Skills over MCP: discover skills advertised by connected servers.
+    mcp_skill_names: list[str] = []
+    try:
+        import mcp_skills
+
+        mcp_entries = await mcp_skills.discover_mcp_skills(server_params)
+        mcp_skill_names = skill.register_mcp_skills(mcp_entries)
+        if mcp_skill_names:
+            logger.info(f"MCP skills registered: {mcp_skill_names}")
+    except Exception as mcp_skill_exc:
+        logger.warning(f"MCP skills discovery skipped: {mcp_skill_exc}")
+
+    skill_info = skill.get_skill_info(skill_list, mcp_skill_names=mcp_skill_names)
     logger.info(f"skill_info: {skill_info}")
 
     system_prompt = skill.build_skill_prompt(skill_info)

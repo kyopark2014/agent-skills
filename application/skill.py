@@ -62,6 +62,14 @@ class Skill:
     description: str
     instructions: str
     path: str
+    # "local" (filesystem) or "mcp:<server>" (Skills over MCP)
+    origin: str = "local"
+    uri: str | None = None
+    server: str | None = None
+    # Retained skills/list entry for lazy verified load (SEP-2640).
+    connection: dict | None = None
+    frontmatter: dict | None = None
+    resources: list | str | None = None
 
 class SkillManager:
     """Discovers, loads and selects Agent Skills following the Anthropic spec."""
@@ -131,13 +139,145 @@ class SkillManager:
         body = parts[2].strip()
         return frontmatter, body
 
+    def get_skill(self, name: str) -> Optional[Skill]:
+        """Return a registered Skill by name, or None."""
+        return self.registry.get(name)
+
     def get_skill_instructions(self, name: str) -> Optional[str]:
         """Return full instructions for a skill (loaded on demand)."""
         skill = self.registry.get(name)
-        return skill.instructions if skill else None
+        if not skill:
+            return None
+        origin = getattr(skill, "origin", "local") or "local"
+        if origin.startswith("mcp:"):
+            _ensure_mcp_skill_body(skill)
+            server = getattr(skill, "server", None) or origin.split(":", 1)[-1]
+            uri = getattr(skill, "uri", None) or ""
+            return (
+                f"SKILL_ORIGIN=mcp\n"
+                f"SKILL_NAME={skill.name}\n"
+                f"MCP_SERVER={server}\n"
+                f"SKILL_URI={uri}\n"
+                f"SKILL_IDENTITY={server}+{uri}\n"
+                f"This skill was loaded via Skills over MCP from server '{server}'.\n"
+                f"Follow the instructions below using that server's MCP tools.\n\n"
+                f"{skill.instructions}"
+            )
+        return skill.instructions
 
 # define global skill_managers
 skill_managers: dict[str, SkillManager] = {}
+
+
+def _ensure_mcp_skill_body(skill: Skill) -> None:
+    """Lazy ``resources/read`` + digest/frontmatter verify (SEP-2640 host MUST)."""
+    origin = getattr(skill, "origin", "local") or "local"
+    if not origin.startswith("mcp:"):
+        return
+    if (skill.instructions or "").strip():
+        return
+    uri = (getattr(skill, "uri", None) or "").strip()
+    connection = getattr(skill, "connection", None)
+    if not uri or not isinstance(connection, dict):
+        raise ValueError(f"MCP skill {skill.name!r} missing uri/connection for lazy load")
+    import mcp_skills
+
+    body = mcp_skills.load_verified_skill_md_sync(
+        connection,
+        uri=uri,
+        resources=getattr(skill, "resources", None),
+        expected_frontmatter=dict(getattr(skill, "frontmatter", None) or {}),
+    )
+    skill.instructions = body
+    logger.info(
+        "Lazy-loaded MCP skill %s from %s (%s bytes, verified)",
+        skill.name,
+        skill.server,
+        len(body.encode("utf-8")),
+    )
+
+
+def _mcp_registry_key(
+    name: str,
+    *,
+    origin: str,
+    uri: str | None,
+    server: str | None,
+    registry: dict[str, Skill],
+) -> str:
+    """Avoid silent same-name replacement across origins (SEP-2640 identity)."""
+    existing = registry.get(name)
+    if existing is None:
+        return name
+    old_origin = getattr(existing, "origin", "local") or "local"
+    old_uri = getattr(existing, "uri", None)
+    if old_origin == origin and old_uri == uri:
+        return name
+    qualified = f"{server}:{name}" if server else f"{origin}:{name}"
+    logger.warning(
+        "Skill name collision for %r (existing origin=%s uri=%s; new origin=%s uri=%s). "
+        "Registering new skill as %r",
+        name,
+        old_origin,
+        old_uri,
+        origin,
+        uri,
+        qualified,
+    )
+    return qualified
+
+
+def register_mcp_skills(entries: list[dict]) -> list[str]:
+    """Register Skills-over-MCP metadata into the base SkillManager registry.
+
+    Bodies are not loaded here (no pre-fetch). Returns registered lookup names.
+    """
+    if not entries:
+        return []
+    skill_manager = skill_managers.get("base")
+    if skill_manager is None:
+        skill_manager = SkillManager(SKILLS_DIR)
+        skill_managers["base"] = skill_manager
+        skill_manager.discover_plugin_skills(SKILLS_DIR)
+
+    names: list[str] = []
+    for item in entries:
+        name = (item.get("name") or "").strip()
+        if not name:
+            continue
+        origin = str(item.get("origin") or f"mcp:{item.get('server') or 'unknown'}")
+        uri = item.get("uri")
+        server = item.get("server")
+        key = _mcp_registry_key(
+            name,
+            origin=origin,
+            uri=uri,
+            server=server,
+            registry=skill_manager.registry,
+        )
+        skill = Skill(
+            name=name,
+            description=str(item.get("description") or ""),
+            instructions=str(item.get("instructions") or ""),
+            path=str(item.get("path") or f"mcp://{server}/{name}"),
+            origin=origin,
+            uri=uri,
+            server=server,
+            connection=item.get("connection") if isinstance(item.get("connection"), dict) else None,
+            frontmatter=item.get("frontmatter") if isinstance(item.get("frontmatter"), dict) else None,
+            resources=item.get("resources"),
+        )
+        skill_manager.registry[key] = skill
+        names.append(key)
+        logger.info(
+            "Registered MCP skill key=%s name=%s origin=%s uri=%s (body deferred)",
+            key,
+            name,
+            skill.origin,
+            uri,
+        )
+    return names
+
 
 def get_skills_xml(skill_info: list) -> str:
     lines = ["<available_skills>"]
@@ -164,7 +304,7 @@ def register_plugin_skills(plugin_name: str):
     skill_manager.discover_plugin_skills(skills_dir)
 
 
-def get_skill_info(skill_list: list) -> list:
+def get_skill_info(skill_list: list, mcp_skill_names: list | None = None) -> list:
     skill_manager = skill_managers.get('base')
     if skill_manager is None:
         skill_manager = SkillManager(SKILLS_DIR)
@@ -179,12 +319,23 @@ def get_skill_info(skill_list: list) -> list:
     
     if not registry:
         return []
-    
+
+    selected = set(skill_list or [])
+    mcp_names = set(mcp_skill_names or [])
+
     skill_info = []
-    for s in registry.values():
-        if s.name in skill_list:
-            skill_info.append({"name": s.name, "description": s.description})
-        
+    for key, s in registry.items():
+        origin = getattr(s, "origin", "local") or "local"
+        include = (
+            s.name in selected
+            or key in selected
+            or key in mcp_names
+            or s.name in mcp_names
+            or origin.startswith("mcp:")
+        )
+        if include:
+            skill_info.append({"name": key, "description": s.description})
+
     return skill_info
 
 
@@ -423,27 +574,46 @@ def get_skill_instructions(plugin_name: str, skill_name: str) -> str:
         )
         plugin_name = "base"
 
-    logger.info(f"###### get_skill_instructions: {skill_name} ######")
+    # Builtin + Skills-over-MCP entries are registered on the "base" manager.
+    base_mgr = skill_managers.get("base")
+    if plugin_name != "base" and base_mgr is not None:
+        if base_mgr.get_skill(skill_name) is not None or base_mgr.get_skill(plugin_name) is not None:
+            if base_mgr.get_skill(skill_name) is None and base_mgr.get_skill(plugin_name) is not None:
+                skill_name = plugin_name
+            plugin_name = "base"
+
+    logger.info(
+        "###### get_skill_instructions: plugin=%s skill=%s ######",
+        plugin_name,
+        skill_name,
+    )
     skill_manager = _get_or_create_skill_manager(plugin_name)
 
-    instructions = skill_manager.get_skill_instructions(skill_name)
-    if instructions:
-        return instructions
-
-    # Also search per-user skills when base manager misses the name.
-    if plugin_name == "base" and USER_SKILLS_DIR and os.path.isdir(USER_SKILLS_DIR):
-        skill_manager.discover_plugin_skills(USER_SKILLS_DIR)
+    try:
         instructions = skill_manager.get_skill_instructions(skill_name)
         if instructions:
             return instructions
 
-    # fallback to base skills
-    skill_manager = _get_or_create_skill_manager("base")
-    if USER_SKILLS_DIR and os.path.isdir(USER_SKILLS_DIR):
-        skill_manager.discover_plugin_skills(USER_SKILLS_DIR)
-    instructions = skill_manager.get_skill_instructions(skill_name)
-    if instructions:
-        return instructions
+        # Also search per-user skills when base manager misses the name.
+        if plugin_name == "base" and USER_SKILLS_DIR and os.path.isdir(USER_SKILLS_DIR):
+            skill_manager.discover_plugin_skills(USER_SKILLS_DIR)
+            instructions = skill_manager.get_skill_instructions(skill_name)
+            if instructions:
+                return instructions
+
+        # fallback to base skills
+        skill_manager = _get_or_create_skill_manager("base")
+        if USER_SKILLS_DIR and os.path.isdir(USER_SKILLS_DIR):
+            skill_manager.discover_plugin_skills(USER_SKILLS_DIR)
+        instructions = skill_manager.get_skill_instructions(skill_name)
+        if instructions:
+            return instructions
+    except ValueError as exc:
+        logger.warning("Skill load/verify failed for %s: %s", skill_name, exc)
+        return (
+            f"Skill '{skill_name}' failed integrity verification or lazy load: {exc}. "
+            "Refresh skills/list (reconnect MCP) and retry."
+        )
 
     available = ", ".join(skill_manager.registry.keys())
     return f"Skill '{requested}' not found. Available skills: {available}"
