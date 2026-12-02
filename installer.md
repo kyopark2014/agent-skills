@@ -59,7 +59,7 @@ vector_index_name = project_name
 | `role-knowledge-base-for-{project_name}-{region}` | Bedrock Knowledge Base용 역할 |
 | `role-agent-for-{project_name}-{region}` | Bedrock Agent용 역할 |
 | `role-agentcore-memory-for-{project_name}-{region}` | AgentCore Memory용 역할 |
-| `role-agentcore-gateway-websearch-for-{project_name}` | AgentCore Web Search Gateway용 역할 |
+| `role-agentcore-managed-agent-for-{project_name}` | AgentCore Web Search Gateway용 역할 |
 
 ### 3. Secrets Manager
 공유 시크릿(프로젝트명 접미사 없음). 이미 있으면 재사용합니다.
@@ -90,7 +90,7 @@ vector_index_name = project_name
 - **sharing_url**: `https://{cloudfront_domain}` → `application/config.json`에 저장
 
 ### 7. AgentCore Web Search Gateway
-- **Gateway**: `gateway-websearch` (`us-west-2`)
+- **Gateway**: `managed-agent` (`us-west-2`)
 - **Target**: 관리형 `web-search` 커넥터
 
 ---

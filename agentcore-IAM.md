@@ -72,11 +72,11 @@ Web Search는 AgentCore가 제공하는 관리형 connector(`web-search`)입니�
 
 ### 1. Gateway IAM 역할 생성
 
-[installer.py](./installer.py)에서 Gateway 서비스 역할을 생성합니다. 역할 이름은 `role-agentcore-gateway-websearch-for-{project_name}`이며, AgentCore 서비스가 assume할 수 있도록 trust policy를 설정합니다. 인라인 정책에는 Gateway 호출(`InvokeGateway`)과 Web Search tool 호출(`InvokeWebSearch`) 권한이 포함됩니다.
+[installer.py](./installer.py)에서 Gateway 서비스 역할을 생성합니다. 역할 이름은 `role-agentcore-managed-agent-for-{project_name}`이며, AgentCore 서비스가 assume할 수 있도록 trust policy를 설정합니다. 인라인 정책에는 Gateway 호출(`InvokeGateway`)과 Web Search tool 호출(`InvokeWebSearch`) 권한이 포함됩니다.
 
 ```python
 def create_agentcore_websearch_gateway_role() -> str:
-    role_name = f"role-agentcore-gateway-websearch-for-{project_name}"
+    role_name = f"role-agentcore-managed-agent-for-{project_name}"
 
     assume_role_policy = {
         "Version": "2012-10-17",
@@ -129,7 +129,7 @@ def create_agentcore_websearch_gateway_role() -> str:
     }
     attach_inline_policy(
         role_name,
-        f"agentcore-gateway-websearch-policy-for-{project_name}",
+        f"agentcore-managed-agent-policy-for-{project_name}",
         gateway_policy,
     )
     return role_arn
@@ -137,7 +137,7 @@ def create_agentcore_websearch_gateway_role() -> str:
 
 ### 2. Gateway 및 Web Search target 생성
 
-Gateway 이름은 `gateway-websearch`, target 이름은 `websearch`입니다. Gateway는 `protocolType="MCP"`, `authorizerType="AWS_IAM"`으로 생성하고, target에는 managed connector `web-search`를 등록합니다. connector target 생성 시 `configurations`와 `credentialProviderConfigurations`가 필요합니다.
+Gateway 이름은 `managed-agent`, target 이름은 `websearch`입니다. Gateway는 `protocolType="MCP"`, `authorizerType="AWS_IAM"`으로 생성하고, target에는 managed connector `web-search`를 등록합니다. connector target 생성 시 `configurations`와 `credentialProviderConfigurations`가 필요합니다.
 
 ```python
 def get_or_create_agentcore_websearch_gateway(gateway_service_role_arn: str) -> Dict[str, str]:
@@ -211,17 +211,17 @@ installer 실행 시 위 Gateway 정보는 `application/config.json`에 저장�
 
 ```json
 {
-  "agentcore_websearch_gateway_name": "gateway-websearch",
+  "agentcore_websearch_gateway_name": "managed-agent",
   "agentcore_websearch_gateway_region": "us-west-2",
   "agentcore_websearch_gateway_id": "<gateway-id>",
   "agentcore_websearch_gateway_url": "https://<gateway-id>.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp",
-  "agentcore_websearch_gateway_role": "arn:aws:iam::<account-id>:role/role-agentcore-gateway-websearch-for-agent-skills"
+  "agentcore_websearch_gateway_role": "arn:aws:iam::<account-id>:role/role-agentcore-managed-agent-for-agent-skills"
 }
 ```
 
 ### 3. 애플리케이션 MCP 설정
 
-[mcp_config.py](./application/mcp_config.py)에서 `websearch` 타입을 선택하면 `us-east-1`의 `gateway-websearch` URL을 조회하고, IAM SigV4 인증으로 MCP 서버를 등록합니다. Gateway가 없으면 websearch MCP는 건너뜁니다.
+[mcp_config.py](./application/mcp_config.py)에서 `websearch` 타입을 선택하면 `us-east-1`의 `managed-agent` URL을 조회하고, IAM SigV4 인증으로 MCP 서버를 등록합니다. Gateway가 없으면 websearch MCP는 건너뜁니다.
 
 ```python
 def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str | None:
@@ -243,16 +243,16 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
 
 ```python
 elif mcp_type == "websearch":
-    gateway_url = get_agentcore_gateway_mcp_url("gateway-websearch", "us-west-2")
+    gateway_url = get_agentcore_gateway_mcp_url("managed-agent", "us-west-2")
     if not gateway_url:
         logger.info(
             "AgentCore gateway websearch MCP skipped: "
-            "gateway-websearch not found in us-west-2."
+            "managed-agent not found in us-west-2."
         )
         return {}
     return {
         "mcpServers": {
-            "gateway-websearch": {
+            "managed-agent": {
                 "type": "streamable_http",
                 "url": gateway_url,
                 "auth_type": "aws_sigv4",
@@ -267,4 +267,4 @@ Web UI Task 설정에서 `websearch`를 MCP 선택 목록에 포함하면 위 �
 
 ### 4. 삭제
 
-[uninstaller.py](./uninstaller.py)는 `gateway-websearch`와 연결된 target을 삭제합니다. 기본적으로 별도 확인 프롬프트를 표시하며, `--delete-agentcore-gateway` 옵션으로 확인 없이 삭제할 수 있습니다. Gateway 삭제를 거부하면 IAM 역할 `role-agentcore-gateway-websearch-for-{project_name}`은 유지됩니다.
+[uninstaller.py](./uninstaller.py)는 `managed-agent`와 연결된 target을 삭제합니다. 기본적으로 별도 확인 프롬프트를 표시하며, `--delete-agentcore-gateway` 옵션으로 확인 없이 삭제할 수 있습니다. Gateway 삭제를 거부하면 IAM 역할 `role-agentcore-managed-agent-for-{project_name}`은 유지됩니다.

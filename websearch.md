@@ -1,6 +1,6 @@
 # AgentCore Web Search (websearch) 구현
 
-agent-skills는 **Amazon Bedrock AgentCore Gateway**의 관리형 Web Search 커넥터(`gateway-websearch`)를 MCP 도구로 연결하여, Tavily·`web_fetch`·Knowledge Base와 함께 LangGraph Agent 및 Agent Skills 워크플로에서 인터넷 검색을 수행할 수 있습니다. Gateway 인프라는 [installer.py](./installer.py)로 자동 생성하거나, 이미 존재하는 Gateway를 재사용할 수 있습니다. Application 레이어([mcp_config.py](./application/mcp_config.py), [langgraph_agent.py](./application/langgraph_agent.py))는 Gateway URL을 런타임에 조회해 SigV4로 MCP에 연결합니다.
+agent-skills는 **Amazon Bedrock AgentCore Gateway**의 관리형 Web Search 커넥터(`managed-agent`)를 MCP 도구로 연결하여, Tavily·`web_fetch`·Knowledge Base와 함께 LangGraph Agent 및 Agent Skills 워크플로에서 인터넷 검색을 수행할 수 있습니다. Gateway 인프라는 [installer.py](./installer.py)로 자동 생성하거나, 이미 존재하는 Gateway를 재사용할 수 있습니다. Application 레이어([mcp_config.py](./application/mcp_config.py), [langgraph_agent.py](./application/langgraph_agent.py))는 Gateway URL을 런타임에 조회해 SigV4로 MCP에 연결합니다.
 
 SigV4 인증 구현의 공통 패턴은 [agentcore-IAM.md](./agentcore-IAM.md)도 참조하세요.
 
@@ -14,8 +14,8 @@ flowchart TB
 
   subgraph Step3["[3/9] IAM + AgentCore (us-west-2)"]
     MEM["role-agentcore-memory-for-agent-skills-us-west-2"]
-    ROLE["role-agentcore-gateway-websearch-for-agent-skills"]
-    GW["Gateway\ngateway-websearch\nprotocol: MCP, authorizer: AWS_IAM"]
+    ROLE["role-agentcore-managed-agent-for-agent-skills"]
+    GW["Gateway\nmanaged-agent\nprotocol: MCP, authorizer: AWS_IAM"]
     TGT["Target\nwebsearch\nconnector: web-search"]
   end
 
@@ -34,10 +34,10 @@ flowchart TB
 
 | 리소스 | 이름/값 | 리전 | 설명 |
 |--------|---------|------|------|
-| IAM 역할 | `role-agentcore-gateway-websearch-for-agent-skills` | 글로벌 | Gateway 서비스 역할 (`bedrock-agentcore.amazonaws.com`) |
-| Gateway | `gateway-websearch` | `us-west-2` | MCP 프로토콜, `AWS_IAM` 인증 |
+| IAM 역할 | `role-agentcore-managed-agent-for-agent-skills` | 글로벌 | Gateway 서비스 역할 (`bedrock-agentcore.amazonaws.com`) |
+| Gateway | `managed-agent` | `us-west-2` | MCP 프로토콜, `AWS_IAM` 인증 |
 | Gateway Target | `websearch` | `us-west-2` | 관리형 커넥터 `web-search` (`GATEWAY_IAM_ROLE`) |
-| IAM 정책 | `agentcore-gateway-websearch-policy-for-agent-skills` | — | `InvokeGateway`, `InvokeWebSearch` |
+| IAM 정책 | `agentcore-managed-agent-policy-for-agent-skills` | — | `InvokeGateway`, `InvokeWebSearch` |
 
 Gateway IAM 역할 정책은 다음을 허용합니다.
 
@@ -53,7 +53,7 @@ Gateway IAM 역할 정책은 다음을 허용합니다.
 | 단계 | 작업 | websearch 관련 |
 |------|------|----------------|
 | 2/9 | S3 버킷 | — |
-| **3/9** | IAM 역할 + AgentCore Gateway | Memory 역할, Gateway 역할 → `gateway-websearch` → `websearch` target |
+| **3/9** | IAM 역할 + AgentCore Gateway | Memory 역할, Gateway 역할 → `managed-agent` → `websearch` target |
 | 4/9 | OpenSearch Serverless | — |
 | 5/9 | Knowledge Base | — |
 | 4~6 | OpenSearch, Knowledge Base, CloudFront(S3) | `build_app_environment()`로 config 반영 (`sharing_url` 포함) |
@@ -67,23 +67,23 @@ python3 installer.py
 
 | config.json 필드 | 예시 | 용도 |
 |------------------|------|------|
-| `agentcore_websearch_gateway_name` | `gateway-websearch` | Gateway 이름 |
+| `agentcore_websearch_gateway_name` | `managed-agent` | Gateway 이름 |
 | `agentcore_websearch_gateway_region` | `us-west-2` | Gateway 리전 |
 | `agentcore_websearch_gateway_id` | `gw-...` | Gateway 식별자 |
 | `agentcore_websearch_gateway_url` | `https://...` | MCP 엔드포인트 URL |
 | `agentcore_websearch_gateway_role` | `arn:aws:iam::...:role/...` | Gateway 서비스 역할 ARN |
 
-> **참고:** Application([mcp_config.py](./application/mcp_config.py))은 `config.json`의 URL을 직접 읽지 않고, `bedrock-agentcore-control` API로 `gateway-websearch`를 조회합니다. config 필드는 운영·디버깅용 참조입니다.
+> **참고:** Application([mcp_config.py](./application/mcp_config.py))은 `config.json`의 URL을 직접 읽지 않고, `bedrock-agentcore-control` API로 `managed-agent`를 조회합니다. config 필드는 운영·디버깅용 참조입니다.
 
 ### 멱등성 (재실행)
 
 installer는 이미 존재하는 리소스를 건너뜁니다.
 
-- `gateway-websearch` Gateway가 있으면 **재생성하지 않고** 기존 Gateway 사용
+- `managed-agent` Gateway가 있으면 **재생성하지 않고** 기존 Gateway 사용
 - `websearch` target이 없으면 추가 생성 후 `synchronize_gateway_targets` 호출
 - IAM 역할이 있으면 기존 역할 ARN 반환
 
-동일 AWS 계정에서 여러 프로젝트 installer를 실행해도 Gateway 이름(`gateway-websearch`)이 같으면 **하나의 Gateway를 공유**합니다.
+동일 AWS 계정에서 여러 프로젝트 installer를 실행해도 Gateway 이름(`managed-agent`)이 같으면 **하나의 Gateway를 공유**합니다.
 
 ### installer 핵심 코드
 
@@ -92,7 +92,7 @@ Gateway는 `bedrock-agentcore-control` 클라이언트(`us-west-2`)로 생성합
 ```python
 # installer.py — get_or_create_agentcore_websearch_gateway() 요약
 response = agentcore_control_client.create_gateway(
-    name="gateway-websearch",
+    name="managed-agent",
     description="AgentCore Web Search gateway for agent-skills",
     roleArn=gateway_service_role_arn,
     protocolType="MCP",
@@ -125,7 +125,7 @@ agentcore_control_client.synchronize_gateway_targets(
 
 ### Gateway 삭제 (uninstaller.py)
 
-[uninstaller.py](./uninstaller.py)는 Gateway 삭제를 **기본적으로 묻고, 기본 답은 no**입니다. Gateway를 유지하면 IAM 역할(`role-agentcore-gateway-websearch-for-agent-skills`)도 함께 보존됩니다.
+[uninstaller.py](./uninstaller.py)는 Gateway 삭제를 **기본적으로 묻고, 기본 답은 no**입니다. Gateway를 유지하면 IAM 역할(`role-agentcore-managed-agent-for-agent-skills`)도 함께 보존됩니다.
 
 ```bash
 # Gateway 삭제 확인 프롬프트 표시 (기본: no)
@@ -160,7 +160,7 @@ flowchart TB
     TN[ToolNode]
   end
 
-  GW["AgentCore Gateway\ngateway-websearch\nus-west-2"]
+  GW["AgentCore Gateway\nmanaged-agent\nus-west-2"]
   WS["Web Search connector\nbedrock-agentcore:InvokeWebSearch"]
 
   UI -->|mcp_servers에 websearch| LSC
@@ -238,20 +238,20 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
     return None
 ```
 
-`load_config("websearch")`는 `gateway-websearch`가 **us-west-2**에 존재할 때만 설정을 반환합니다. 없으면 빈 dict를 반환하고 해당 MCP는 건너뜁니다.
+`load_config("websearch")`는 `managed-agent`가 **us-west-2**에 존재할 때만 설정을 반환합니다. 없으면 빈 dict를 반환하고 해당 MCP는 건너뜁니다.
 
 ```python
 elif mcp_type == "websearch":
-    gateway_url = get_agentcore_gateway_mcp_url("gateway-websearch", "us-west-2")
+    gateway_url = get_agentcore_gateway_mcp_url("managed-agent", "us-west-2")
     if not gateway_url:
         logger.info(
             "AgentCore gateway websearch MCP skipped: "
-            "gateway-websearch not found in us-west-2."
+            "managed-agent not found in us-west-2."
         )
         return {}
     return {
         "mcpServers": {
-            "gateway-websearch": {
+            "managed-agent": {
                 "type": "streamable_http",
                 "url": gateway_url,
                 "auth_type": "aws_sigv4",
@@ -436,7 +436,7 @@ installer 실행 주체(IAM 사용자·역할)에는 최소 다음 권한이 필
 
 ### 대안: 기존 Gateway 재사용
 
-다른 프로젝트 installer로 이미 `gateway-websearch`(`us-west-2`)가 있으면 agent-skills installer를 실행하지 않아도 됩니다. Application은 API로 Gateway URL을 조회하므로 config에 websearch 필드가 없어도 동작합니다.
+다른 프로젝트 installer로 이미 `managed-agent`(`us-west-2`)가 있으면 agent-skills installer를 실행하지 않아도 됩니다. Application은 API로 Gateway URL을 조회하므로 config에 websearch 필드가 없어도 동작합니다.
 
 수동 생성이 필요한 경우 AWS 콘솔 또는 `bedrock-agentcore-control` API로 Gateway + `web-search` 커넥터 target을 `us-west-2`에 구성합니다.
 
@@ -455,7 +455,7 @@ Skill 생성·리서치·슬라이드 작성처럼 **최신 웹 검색**이 필�
 
 ## 실행
 
-[README.md](./README.md)의 설치·실행 절차와 동일합니다. Gateway가 없으면 `python3 installer.py`로 생성하거나, 로그에 `gateway-websearch not found in us-west-2`이 출력되며 websearch MCP만 제외됩니다.
+[README.md](./README.md)의 설치·실행 절차와 동일합니다. Gateway가 없으면 `python3 installer.py`로 생성하거나, 로그에 `managed-agent not found in us-west-2`이 출력되며 websearch MCP만 제외됩니다.
 
 ```bash
 ./run_local.sh
@@ -473,7 +473,7 @@ uvicorn application.server:app --host 0.0.0.0 --port 8501
 
 | 파일 | 역할 |
 |------|------|
-| [installer.py](./installer.py) | Gateway IAM 역할·`gateway-websearch`·`websearch` target 생성, `config.json` 기록 |
+| [installer.py](./installer.py) | Gateway IAM 역할·`managed-agent`·`websearch` target 생성, `config.json` 기록 |
 | [uninstaller.py](./uninstaller.py) | Gateway·target 삭제 (`--delete-agentcore-gateway`) |
 | [installer.md](./installer.md) | 전체 인프라 배포 순서·리소스 명세 |
 | [agentcore-IAM.md](./agentcore-IAM.md) | SigV4 인증 및 Gateway IAM 정책 상세 |
