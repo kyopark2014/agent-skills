@@ -2300,6 +2300,36 @@ def append_tool_guidance_to_prompt(
             "경로는 vault 상대경로(예: Meeting/Note.md)이며 YAML frontmatter는 넣지 마세요."
         )
 
+    if selected & {"use-context", "use_context", "search-context", "search_context"}:
+        acl_user = mcp_config.get_context_acl_user()
+        extras.append(
+            "AWS Context(Managed KB + Glue businfo) 조회는 use-context MCP의 "
+            "context_status / context_search / context_kb_retrieve / context_traverse / "
+            "context_execute_sql / context_agentic_retrieve 도구를 사용하세요. "
+            "스키마는 context_search, 수치는 context_execute_sql(businfo_parquet), "
+            "문서 근거는 context_kb_retrieve 또는 context_agentic_retrieve를 우선하고 "
+            "추측으로 값을 만들지 마세요. "
+            f'ACL 문서 조회에는 user_id="{acl_user}" (로그인 이메일)를 반드시 전달하세요.'
+        )
+
+    if selected & {"aws-context-mcp", "aws_context_mcp", "aws context mcp"}:
+        ac_id = mcp_config.get_aws_context_agent_context_id()
+        ac_name = mcp_config.get_aws_context_agent_context_name()
+        ac_hint = (
+            f'agentContextId="{ac_id}" (name: {ac_name})'
+            if ac_id
+            else f'Agent Context name "{ac_name}"의 ID'
+        )
+        extras.append(
+            "조직 지식·그래프·문서·테이블 조회는 aws-context-mcp 도구를 사용하세요. "
+            f"ListAgentContexts / PutTrace / RetrieveKnowledgeBase를 제외한 모든 도구 호출에 "
+            f"{ac_hint} 를 반드시 전달하세요. "
+            "검색은 context___SearchAgentContext, 관계 탐색은 context___TraverseAgentContext, "
+            "자연어 복합 질문은 context___AgenticRetrieve 또는 context___AgenticRetrieveStream, "
+            "Glue 테이블은 context___ExecuteSql을 사용하세요. "
+            "다른 Agent Context로 바꾸지 말고 agentic-work-context만 조회하세요."
+        )
+
     if "weather" in selected:
         extras.append(
             "날씨 조회 시 weather MCP 도구를 우선 사용하세요: "

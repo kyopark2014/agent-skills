@@ -21,6 +21,8 @@ chembl
 clinicaltrial
 arxiv-manual
 use-vault
+use-context
+aws-context-mcp
 weather
 notion-remote
 excalidraw

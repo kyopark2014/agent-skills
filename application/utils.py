@@ -1238,7 +1238,7 @@ def _sanitize_s3_user_segment(user_id: str | None) -> str | None:
     if "@" in segment:
         segment = segment.split("@", 1)[0].strip()
     segment = (
-        segment.replace("/", "_").replace("\", "_").replace("..", "_")
+        segment.replace("/", "_").replace("\\", "_").replace("..", "_")
     )
     return segment or None
 
