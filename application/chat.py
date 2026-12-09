@@ -2554,7 +2554,6 @@ async def create_agent(
             "tools": tools,
             "system_prompt": system_prompt,
         },
-        "max_turns": langgraph_agent.MAX_CONTEXT_TURNS,
     }
     
     return app, agent_config

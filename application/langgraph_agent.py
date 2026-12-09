@@ -19,7 +19,7 @@ import subprocess
 from langgraph.prebuilt import ToolNode
 from typing import Literal
 from langgraph.graph import START, END, StateGraph
-from typing_extensions import Annotated, TypedDict
+from typing_extensions import Annotated, TypedDict, NotRequired
 from langgraph.graph.message import add_messages
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 from langchain_core.messages.ai import AIMessage, AIMessageChunk
@@ -1324,6 +1324,10 @@ def message_chunk_to_message(chunk: BaseMessage) -> BaseMessage:
 
 class State(TypedDict):
     messages: Annotated[list, add_messages]
+    # Model-input compaction only; checkpointer keeps full messages.
+    conversation_summary: NotRequired[str]
+    conversation_summary_through: NotRequired[int]
+
     artifacts: list
 
 BASE_SYSTEM_PROMPT = (
@@ -1333,20 +1337,29 @@ BASE_SYSTEM_PROMPT = (
     "한국어로 답변하세요.\n"
 )
 
-MAX_CONTEXT_TURNS = 5
-
 
 # Cap ToolMessage payloads before they enter LLM context / checkpointer.
-# Char-based (deterministic, no tokenizer on the hot path). Prevents web_fetch
-# get_raw_text and similar MCP tools from blowing past the ~1M model window.
-# Oversized results are LLM-summarized first; hard truncate is the fallback.
-TOOL_RESULT_MAX_CHARS = 32_000
-TOOL_RESULTS_TURN_MAX_CHARS = 120_000
-# Chunk size for map-reduce summarization (must fit summarizer context).
-TOOL_RESULT_SUMMARY_CHUNK_CHARS = 60_000
-# Prefer a compact summary; still hard-capped by per_result_max / budget.
-TOOL_RESULT_SUMMARY_TARGET_CHARS = 8_000
-_TOOL_RESULT_SUMMARY_MARKER = "[summarized tool result:"
+# Codex-local style: token budget, head+tail middle truncate, no LLM summarize.
+_APPROX_BYTES_PER_TOKEN = 4  # Codex APPROX_BYTES_PER_TOKEN
+TOOL_RESULT_MAX_TOKENS = 10_000
+
+# Conversation compaction (OpenAI Codex local-style):
+# trigger at 90% of model context window (hard 95%); keep recent user messages
+# (≤20k tokens) + always preserve last Human→end tail for Bedrock tool pairs.
+COMPACTION_TRIGGER_FRACTION = 0.90
+COMPACTION_HARD_FRACTION = 0.95
+COMPACTION_RETAIN_USER_TOKENS = 20_000
+COMPACTION_SUMMARY_TARGET_CHARS = 8_000
+COMPACTION_DEFAULT_CONTEXT_WINDOW = 200_000
+_CONVERSATION_SUMMARY_MARKER = "[conversation summary]"
+
+
+def approx_tokens_from_text(text: str) -> int:
+    """Codex-style token estimate: ceil(utf8_bytes / 4)."""
+    if not text:
+        return 0
+    raw = text if isinstance(text, str) else str(text)
+    return (len(raw.encode("utf-8")) + _APPROX_BYTES_PER_TOKEN - 1) // _APPROX_BYTES_PER_TOKEN
 
 
 def _tool_content_to_text(content) -> str:
@@ -1371,228 +1384,107 @@ def _tool_content_to_text(content) -> str:
     return str(content)
 
 
+def _utf8_prefix(text: str, max_bytes: int) -> str:
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _utf8_suffix(text: str, max_bytes: int) -> str:
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[-max_bytes:].decode("utf-8", errors="ignore")
+
+
+def truncate_middle_with_token_budget(
+    content: str,
+    *,
+    max_tokens: int = TOOL_RESULT_MAX_TOKENS,
+) -> str:
+    """Codex-style middle truncate: keep head+tail, drop the middle.
+
+    Retained text budget is ``max_tokens`` (approx bytes/4), split 50/50.
+    The truncation marker and warning header are outside that budget.
+    """
+    if not content:
+        return content
+    if max_tokens <= 0:
+        return (
+            "Warning: truncated tool output (original token count: "
+            f"{approx_tokens_from_text(content)})\n"
+            f"…{approx_tokens_from_text(content)} tokens truncated…"
+        )
+
+    total_tokens = approx_tokens_from_text(content)
+    max_bytes = max_tokens * _APPROX_BYTES_PER_TOKEN
+    encoded_len = len(content.encode("utf-8"))
+    if total_tokens <= max_tokens or encoded_len <= max_bytes:
+        return content
+
+    left_budget = max_bytes // 2
+    right_budget = max_bytes - left_budget
+    head = _utf8_prefix(content, left_budget)
+    tail = _utf8_suffix(content, right_budget)
+    removed_tokens = max(
+        1,
+        total_tokens - approx_tokens_from_text(head) - approx_tokens_from_text(tail),
+    )
+    marker = f"…{removed_tokens} tokens truncated…"
+    header = f"Warning: truncated tool output (original token count: {total_tokens})\n"
+    return f"{header}{head}{marker}{tail}"
+
+
+# Backward-compatible name used by older call sites/tests.
 def truncate_tool_result_text(
     content: str,
     *,
-    max_chars: int = TOOL_RESULT_MAX_CHARS,
+    max_tokens: int = TOOL_RESULT_MAX_TOKENS,
+    max_chars: int | None = None,
     budget_remaining: int | None = None,
 ) -> str:
-    """Hard-cap a single tool result; leave a short notice when truncated."""
-    if not content:
-        return content
-    limit = max_chars
+    """Truncate a tool result (Codex head+tail). ``max_chars`` is converted to tokens."""
+    limit = max_tokens
+    if max_chars is not None:
+        # Legacy char budgets → approximate token budget.
+        limit = max(0, max_chars // _APPROX_BYTES_PER_TOKEN)
     if budget_remaining is not None:
-        limit = min(limit, max(0, budget_remaining))
-    if len(content) <= limit:
-        return content
-    if limit <= 0:
-        # Stay within budget strictly (no notice that would push past 0).
-        return ""
-    # Reserve room for the notice so total stays within limit when possible.
-    notice_template = (
-        "\n\n…[truncated tool result: kept {kept}/{total} chars "
-        "(~{pct}%). Ask for a narrower URL/section if you need more.]"
-    )
-    # Estimate notice length with actual digits.
-    sample = notice_template.format(
-        kept=limit, total=len(content), pct=100
-    )
-    kept = max(0, limit - len(sample))
-    notice = notice_template.format(
-        kept=kept,
-        total=len(content),
-        pct=max(1, 100 * kept // max(len(content), 1)),
-    )
-    # If notice alone exceeds limit, return a short hard notice.
-    if len(notice) >= limit:
-        short = f"…[truncated: 0/{len(content)} chars]"
-        return short[:limit] if len(short) > limit else short
-    kept = max(0, limit - len(notice))
-    return content[:kept] + notice
-
-
-def _chunk_text_for_summary(text: str, chunk_chars: int) -> list[str]:
-    """Split text into chunks; prefer paragraph/line boundaries when possible."""
-    if chunk_chars <= 0 or len(text) <= chunk_chars:
-        return [text] if text else []
-    chunks: list[str] = []
-    start = 0
-    n = len(text)
-    while start < n:
-        end = min(start + chunk_chars, n)
-        if end < n:
-            window = text[start:end]
-            # Prefer breaking at a blank line, else newline, else space.
-            break_at = window.rfind("\n\n")
-            if break_at < chunk_chars // 2:
-                break_at = window.rfind("\n")
-            if break_at < chunk_chars // 2:
-                break_at = window.rfind(" ")
-            if break_at >= chunk_chars // 2:
-                end = start + break_at + 1
-        chunks.append(text[start:end])
-        start = end
-    return chunks
-
-
-def _llm_summarize_tool_chunk(
-    text: str,
-    *,
-    target_chars: int,
-    tool_name: str | None = None,
-    part_label: str | None = None,
-) -> str:
-    """Single LLM call to summarize one tool-result chunk."""
-    from langchain_core.prompts import ChatPromptTemplate
-
-    tool_label = tool_name or "unknown_tool"
-    part = f" ({part_label})" if part_label else ""
-    system = (
-        "You compress tool output for an AI agent's context window.\n"
-        "Preserve: errors, file paths, URLs, key numbers, code identifiers, "
-        "conclusions, and actionable details the agent needs next.\n"
-        "Drop: boilerplate, repeated tables, navigation chrome, raw HTML/CSS/JS "
-        "noise, and redundant whitespace.\n"
-        f"Write the summary in the same language as the content when clear; "
-        f"otherwise Korean is fine.\n"
-        f"Hard limit: under {target_chars} characters. Reply with the summary only."
-    )
-    human = (
-        f"Tool: {tool_label}{part}\n"
-        f"Original length: {len(text)} chars\n\n"
-        f"<tool_result>\n{text}\n</tool_result>"
-    )
-    prompt = ChatPromptTemplate.from_messages(
-        [("system", system), ("human", "{payload}")]
-    )
-    llm = chat.get_chat()
-    result = (prompt | llm).invoke({"payload": human})
-    summary = chat._content_to_text(getattr(result, "content", result)).strip()
-    if not summary:
-        raise RuntimeError("empty tool-result summary from LLM")
-    return summary
-
-
-def summarize_oversized_tool_result(
-    content: str,
-    *,
-    target_chars: int = TOOL_RESULT_SUMMARY_TARGET_CHARS,
-    tool_name: str | None = None,
-    chunk_chars: int = TOOL_RESULT_SUMMARY_CHUNK_CHARS,
-) -> str | None:
-    """Summarize an oversized tool result (chunked map-reduce). None on failure.
-
-    Already-summarized payloads (marker present) are not re-summarized.
-    """
-    if not content or len(content) <= target_chars:
-        return content if content else None
-    if content.lstrip().startswith(_TOOL_RESULT_SUMMARY_MARKER):
-        return None
-
-    try:
-        chunks = _chunk_text_for_summary(content, chunk_chars)
-        if not chunks:
-            return None
-
-        if len(chunks) == 1:
-            summary = _llm_summarize_tool_chunk(
-                chunks[0], target_chars=target_chars, tool_name=tool_name
-            )
+        # Legacy callers passed char remaining; treat as token remaining when
+        # max_chars was not set and the value is small enough to be tokens,
+        # otherwise convert from chars.
+        if max_chars is not None or budget_remaining > TOOL_RESULT_MAX_TOKENS * 2:
+            limit = min(limit, max(0, budget_remaining // _APPROX_BYTES_PER_TOKEN))
         else:
-            partials: list[str] = []
-            for i, chunk in enumerate(chunks, 1):
-                partials.append(
-                    _llm_summarize_tool_chunk(
-                        chunk,
-                        target_chars=target_chars,
-                        tool_name=tool_name,
-                        part_label=f"part {i}/{len(chunks)}",
-                    )
-                )
-            merged = "\n\n".join(partials)
-            if len(merged) > target_chars:
-                summary = _llm_summarize_tool_chunk(
-                    merged,
-                    target_chars=target_chars,
-                    tool_name=tool_name,
-                    part_label="merged parts",
-                )
-            else:
-                summary = merged
-
-        header = (
-            f"{_TOOL_RESULT_SUMMARY_MARKER} {len(content)}→{len(summary)} chars"
-            f"{f', tool={tool_name}' if tool_name else ''}]\n\n"
-        )
-        wrapped = header + summary
-        if len(wrapped) > target_chars:
-            # Keep header; trim body so callers stay within budget.
-            body_budget = max(0, target_chars - len(header))
-            wrapped = header + summary[:body_budget]
-        return wrapped
-    except Exception:
-        logger.warning(
-            "tool result summarization failed (tool=%s, chars=%s); "
-            "will hard-truncate",
-            tool_name,
-            len(content),
-            exc_info=True,
-        )
-        return None
-
-
-def _reduce_tool_result_text(
-    text: str,
-    *,
-    max_chars: int,
-    budget_remaining: int,
-    tool_name: str | None = None,
-    summarize: bool = True,
-) -> tuple[str, str]:
-    """Reduce oversized tool text. Returns (text, method) method in
-    {unchanged, summarized, truncated}."""
-    limit = min(max_chars, max(0, budget_remaining))
-    if len(text) <= limit:
-        return text, "unchanged"
-
-    if summarize and limit > 0:
-        # Aim for a compact summary, but never above the remaining hard limit.
-        target = min(TOOL_RESULT_SUMMARY_TARGET_CHARS, limit)
-        # Skip LLM when the remaining budget is too small to be useful.
-        if target >= 256:
-            summary = summarize_oversized_tool_result(
-                text, target_chars=target, tool_name=tool_name
-            )
-            if summary is not None:
-                if len(summary) > limit:
-                    summary = truncate_tool_result_text(
-                        summary, max_chars=limit, budget_remaining=limit
-                    )
-                return summary, "summarized"
-
-    capped = truncate_tool_result_text(
-        text, max_chars=max_chars, budget_remaining=budget_remaining
-    )
-    if len(capped) > budget_remaining:
-        capped = capped[: max(0, budget_remaining)]
-    return capped, "truncated"
+            limit = min(limit, max(0, budget_remaining))
+    return truncate_middle_with_token_budget(content, max_tokens=limit)
 
 
 def cap_tool_messages(
     messages: list,
     *,
-    per_result_max: int = TOOL_RESULT_MAX_CHARS,
-    turn_max: int = TOOL_RESULTS_TURN_MAX_CHARS,
-    summarize: bool = True,
+    per_result_max_tokens: int = TOOL_RESULT_MAX_TOKENS,
+    # Legacy aliases (chars → tokens). Prefer per_result_max_tokens.
+    per_result_max: int | None = None,
+    turn_max: int | None = None,
+    summarize: bool = False,
 ) -> list:
-    """Cap ToolMessage contents: summarize oversized results, else hard-truncate.
+    """Cap each ToolMessage with Codex head+tail truncation (no LLM summarize).
 
-    Enforces a per-turn aggregate budget. ``summarize=False`` forces truncate-only
-    (useful in unit tests).
+    ``summarize`` is ignored (kept for call-site compatibility). ``turn_max`` is
+    unused: Codex caps per result, not per Human-turn aggregate.
     """
+    del summarize, turn_max  # Codex: no summarize, no turn aggregate budget.
     if not messages:
         return messages
-    budget = turn_max
+    limit = per_result_max_tokens
+    if per_result_max is not None:
+        limit = max(0, int(per_result_max) // _APPROX_BYTES_PER_TOKEN)
+
     out: list = []
     for msg in messages:
         if not isinstance(msg, ToolMessage):
@@ -1600,33 +1492,16 @@ def cap_tool_messages(
             continue
         text = _tool_content_to_text(msg.content)
         name = getattr(msg, "name", None)
-        if budget <= 0:
-            capped = (
-                f"…[truncated tool result: kept 0/{len(text)} chars "
-                "(turn tool-result budget exhausted)]"
-            )
-            method = "truncated"
-        else:
-            capped, method = _reduce_tool_result_text(
-                text,
-                max_chars=per_result_max,
-                budget_remaining=budget,
-                tool_name=name,
-                summarize=summarize,
-            )
+        capped = truncate_middle_with_token_budget(text, max_tokens=limit)
         if capped != text:
             logger.info(
-                "tool result %s: tool_call_id=%s %s→%s chars "
-                "(per_result_max=%s turn_budget_left=%s)",
-                method,
+                "tool result truncated (codex middle): tool_call_id=%s "
+                "%s→%s tokens (limit=%s)",
                 getattr(msg, "tool_call_id", None),
-                len(text),
-                len(capped),
-                per_result_max,
-                budget,
+                approx_tokens_from_text(text),
+                approx_tokens_from_text(capped),
+                limit,
             )
-        if budget > 0:
-            budget = max(0, budget - len(capped))
         kwargs = {"content": capped, "tool_call_id": msg.tool_call_id}
         if name:
             kwargs["name"] = name
@@ -1634,14 +1509,15 @@ def cap_tool_messages(
     return out
 
 
-def _cap_tool_node_result(result, *, summarize: bool = True):
+def _cap_tool_node_result(result, *, summarize: bool = False):
     """Apply tool-result caps to a ToolNode return value ({messages: [...]})."""
+    del summarize  # No LLM summarization for tool results.
     if not isinstance(result, dict):
         return result
     msgs = result.get("messages")
     if not msgs:
         return result
-    capped = cap_tool_messages(list(msgs), summarize=summarize)
+    capped = cap_tool_messages(list(msgs))
     updated = dict(result)
     updated["messages"] = capped
     return updated
@@ -1752,17 +1628,382 @@ def _log_prompt_cache_usage(response: AIMessage) -> None:
         )
 
 
-def trim_messages_by_human_turns(messages: list, max_turns: int) -> list:
-    """Keep messages from the last N HumanMessage turns (inclusive)."""
-    if max_turns <= 0 or not messages:
-        return messages
-
     human_indices = [i for i, msg in enumerate(messages) if isinstance(msg, HumanMessage)]
     if len(human_indices) <= max_turns:
         return messages
 
     return messages[human_indices[-max_turns]:]
 
+
+def approx_tokens_for_message(msg) -> int:
+    tokens = approx_tokens_from_text(_tool_content_to_text(getattr(msg, "content", "")))
+    if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+        # Cheap stand-in for tool-call JSON overhead.
+        tokens += approx_tokens_from_text(str(msg.tool_calls))
+    return tokens
+
+
+def approx_tokens_for_messages(messages: list) -> int:
+    return sum(approx_tokens_for_message(m) for m in messages)
+
+
+def get_model_context_window(
+    model_id: str | None = None,
+    model_type: str | None = None,
+) -> int:
+    """Best-effort context window for compaction trigger math."""
+    mid = (model_id or "").lower()
+    # Extended / 1M-class Claude IDs (and explicit 1m markers).
+    if any(
+        key in mid
+        for key in (
+            "fable",
+            "mythos",
+            "claude-sonnet-5",
+            "claude-opus-5",
+            "claude-opus-4-6",
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-sonnet-4-6",
+            "claude-haiku-5",
+            ":1m",
+            "-1m",
+            "1m-context",
+        )
+    ):
+        return 1_000_000
+    if "openai" in mid or "gpt-" in mid or (model_type or "") == "openai":
+        # Codex bundled catalog default-ish window.
+        return 272_000
+    if (model_type or "") in ("nova", "ergo"):
+        return 300_000
+    return COMPACTION_DEFAULT_CONTEXT_WINDOW
+
+
+def _usage_total_tokens(msg) -> int | None:
+    usage = getattr(msg, "usage_metadata", None) or {}
+    if not isinstance(usage, dict):
+        return None
+    total = usage.get("total_tokens")
+    if total:
+        return int(total)
+    inp = int(usage.get("input_tokens") or 0)
+    out = int(usage.get("output_tokens") or 0)
+    if inp or out:
+        return inp + out
+    return None
+
+
+def estimate_model_input_tokens(
+    messages: list,
+    *,
+    prior_summary: str = "",
+    prior_through: int = 0,
+) -> int:
+    """Estimate tokens for the current model-input view (summary + uncovered tail)."""
+    through = max(0, min(int(prior_through or 0), len(messages)))
+    summary = (prior_summary or "").strip()
+    summary_tokens = (
+        approx_tokens_from_text(
+            summary
+            if summary.startswith(_CONVERSATION_SUMMARY_MARKER)
+            else f"{_CONVERSATION_SUMMARY_MARKER}\n\n{summary}"
+        )
+        if through > 0 and summary
+        else 0
+    )
+
+    # Prefer last API usage as anchor; estimate only messages after that AIMessage.
+    anchor_idx = None
+    anchor_tokens = None
+    for i in range(len(messages) - 1, -1, -1):
+        if i < through:
+            break
+        total = _usage_total_tokens(messages[i])
+        if total is not None:
+            anchor_idx = i
+            anchor_tokens = total
+            break
+
+    if anchor_tokens is not None and anchor_idx is not None:
+        tail_after = approx_tokens_for_messages(messages[anchor_idx + 1 :])
+        # usage total includes prior prompt+completion; treat as upper bound for
+        # the prefix through this AIMessage, then add newer tool/user tokens.
+        covered = max(anchor_tokens, summary_tokens)
+        return covered + tail_after
+
+    tail = messages[through:] if through > 0 else messages
+    return summary_tokens + approx_tokens_for_messages(tail)
+
+
+def _human_turn_indices(messages: list) -> list[int]:
+    return [i for i, msg in enumerate(messages) if isinstance(msg, HumanMessage)]
+
+
+def _is_conversation_summary_message(msg) -> bool:
+    if not isinstance(msg, HumanMessage):
+        return False
+    text = _tool_content_to_text(getattr(msg, "content", "")).lstrip()
+    return text.startswith(_CONVERSATION_SUMMARY_MARKER)
+
+
+def _format_messages_for_conversation_summary(messages: list) -> str:
+    """Compact text rendering for the conversation summarizer."""
+    parts: list[str] = []
+    for msg in messages:
+        if isinstance(msg, HumanMessage):
+            role = "User"
+        elif isinstance(msg, AIMessage):
+            role = "Assistant"
+        elif isinstance(msg, ToolMessage):
+            name = getattr(msg, "name", None) or "tool"
+            role = f"Tool:{name}"
+        else:
+            role = type(msg).__name__
+        text = _tool_content_to_text(getattr(msg, "content", ""))
+        if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+            names = []
+            for tc in msg.tool_calls:
+                if isinstance(tc, dict):
+                    names.append(str(tc.get("name") or "tool"))
+                else:
+                    names.append(str(getattr(tc, "name", None) or "tool"))
+            if names:
+                text = (text + "\n" if text else "") + f"[tool_calls: {', '.join(names)}]"
+        if len(text) > 4_000:
+            text = text[:4_000] + f"\n…[truncated for summary prep: {len(text)} chars]"
+        parts.append(f"{role}:\n{text}")
+    return "\n\n".join(parts)
+
+
+def _conversation_summary_message(summary: str) -> HumanMessage:
+    body = summary.strip()
+    if not body.startswith(_CONVERSATION_SUMMARY_MARKER):
+        body = f"{_CONVERSATION_SUMMARY_MARKER}\n\n{body}"
+    return HumanMessage(content=body)
+
+
+def _retain_recent_user_messages(
+    messages: list,
+    *,
+    before_index: int,
+    max_tokens: int,
+) -> list:
+    """Codex-style: keep recent real user messages newest-first within a token budget."""
+    if max_tokens <= 0 or before_index <= 0:
+        return []
+    selected: list = []
+    used = 0
+    for i in range(before_index - 1, -1, -1):
+        msg = messages[i]
+        if not isinstance(msg, HumanMessage):
+            continue
+        if _is_conversation_summary_message(msg):
+            continue
+        cost = approx_tokens_for_message(msg)
+        if selected and used + cost > max_tokens:
+            break
+        if not selected and cost > max_tokens:
+            # Truncate the single oversized user message to fit the budget.
+            text = _tool_content_to_text(msg.content)
+            # Approximate char budget from token budget (bytes/4); keep UTF-8 safe cut.
+            byte_budget = max_tokens * _APPROX_BYTES_PER_TOKEN
+            encoded = text.encode("utf-8")[:byte_budget]
+            truncated = encoded.decode("utf-8", errors="ignore")
+            selected.append(HumanMessage(content=truncated))
+            used = max_tokens
+            break
+        selected.append(msg)
+        used += cost
+        if used >= max_tokens:
+            break
+    selected.reverse()
+    return selected
+
+
+def summarize_conversation_segment(
+    messages: list,
+    *,
+    prior_summary: str = "",
+    target_chars: int = COMPACTION_SUMMARY_TARGET_CHARS,
+) -> str | None:
+    """Codex-style handoff summary for a conversation segment."""
+    if not messages and not prior_summary:
+        return None
+    try:
+        from langchain_core.prompts import ChatPromptTemplate
+
+        transcript = _format_messages_for_conversation_summary(messages)
+        system = (
+            "You are performing a CONTEXT CHECKPOINT COMPACTION.\n"
+            "Create a handoff summary for another LLM that will resume the task.\n"
+            "Include sections:\n"
+            "- Progress and decisions\n"
+            "- Constraints and user preferences\n"
+            "- Next steps / remaining work\n"
+            "- Critical data (URLs, file paths, errors, numbers, identifiers)\n"
+            "Drop boilerplate and raw tool dumps.\n"
+            "Write in the same language as the conversation when clear; otherwise Korean.\n"
+            f"Hard limit: under {target_chars} characters. Reply with the summary only."
+        )
+        if prior_summary.strip():
+            human = (
+                "Existing checkpoint summary:\n"
+                f"<prior_summary>\n{prior_summary.strip()}\n</prior_summary>\n\n"
+                "New messages to fold in:\n"
+                f"<messages>\n{transcript}\n</messages>\n\n"
+                "Extend the checkpoint summary to include the new messages."
+            )
+        else:
+            human = (
+                "Create the checkpoint handoff summary for this conversation:\n"
+                f"<messages>\n{transcript}\n</messages>"
+            )
+        prompt = ChatPromptTemplate.from_messages(
+            [("system", system), ("human", "{payload}")]
+        )
+        llm = chat.get_chat()
+        result = (prompt | llm).invoke({"payload": human})
+        summary = chat._content_to_text(getattr(result, "content", result)).strip()
+        if not summary:
+            raise RuntimeError("empty conversation summary from LLM")
+        if len(summary) > target_chars:
+            summary = summary[:target_chars]
+        return summary
+    except Exception:
+        logger.warning(
+            "conversation summarization failed (msgs=%s, prior=%s); "
+            "will fall back to retain-users + current-turn tail",
+            len(messages),
+            bool(prior_summary),
+            exc_info=True,
+        )
+        return None
+
+
+def compact_messages_for_model(
+    messages: list,
+    *,
+    prior_summary: str = "",
+    prior_through: int = 0,
+    context_window: int = COMPACTION_DEFAULT_CONTEXT_WINDOW,
+    trigger_fraction: float = COMPACTION_TRIGGER_FRACTION,
+    hard_fraction: float = COMPACTION_HARD_FRACTION,
+    retain_user_tokens: int = COMPACTION_RETAIN_USER_TOKENS,
+    summarize: bool = True,
+) -> tuple[list, str, int]:
+    """Codex-local compaction for model input only (checkpointer unchanged).
+
+    Layout after compaction:
+    ``[summary] + retained_recent_users + current_turn_tail``
+    where ``current_turn_tail`` is messages from the last HumanMessage to the end
+    (preserves Bedrock tool_use/tool_result pairs).
+    """
+    if not messages:
+        return messages, prior_summary or "", 0
+
+    window = max(1, int(context_window or COMPACTION_DEFAULT_CONTEXT_WINDOW))
+    trigger = int(window * trigger_fraction)
+    hard_cap = int(window * hard_fraction)
+    through = max(0, min(int(prior_through or 0), len(messages)))
+    summary = (prior_summary or "").strip()
+
+    def _build_view(
+        sum_text: str,
+        start: int,
+        *,
+        user_token_budget: int,
+    ) -> list:
+        if start <= 0 and not sum_text:
+            return list(messages)
+        out: list = []
+        if sum_text:
+            out.append(_conversation_summary_message(sum_text))
+        if user_token_budget > 0 and start > 0:
+            out.extend(
+                _retain_recent_user_messages(
+                    messages, before_index=start, max_tokens=user_token_budget
+                )
+            )
+        out.extend(messages[start:])
+        return out
+
+    estimate = estimate_model_input_tokens(
+        messages, prior_summary=summary, prior_through=through
+    )
+    if estimate <= trigger:
+        return (
+            _build_view(summary, through, user_token_budget=retain_user_tokens),
+            summary,
+            through,
+        )
+
+    human_indices = _human_turn_indices(messages)
+    if not human_indices:
+        return (
+            _build_view(summary, through, user_token_budget=retain_user_tokens),
+            summary,
+            through,
+        )
+
+    last_human = human_indices[-1]
+    # Nothing older than the current turn to fold.
+    if last_human <= through:
+        logger.info(
+            "compaction at current-turn boundary but still over trigger "
+            f"(through={through} last_human={last_human} tokens≈{estimate} "
+            f"trigger={trigger})"
+        )
+        budget = retain_user_tokens
+        view = _build_view(summary, last_human, user_token_budget=budget)
+        # Hard cap: shrink retained users if still too large.
+        if approx_tokens_for_messages(view) > hard_cap and budget > 0:
+            budget = max(0, budget // 4)
+            view = _build_view(summary, last_human, user_token_budget=budget)
+        return view, summary, through if through > last_human else last_human
+
+    to_fold = messages[through:last_human]
+    new_summary = None
+    if summarize and to_fold:
+        new_summary = summarize_conversation_segment(
+            to_fold,
+            prior_summary=summary,
+            target_chars=COMPACTION_SUMMARY_TARGET_CHARS,
+        )
+
+    effective_summary = new_summary or summary
+    budget = retain_user_tokens
+    view = _build_view(
+        effective_summary, last_human, user_token_budget=budget
+    )
+    view_tokens = approx_tokens_for_messages(view)
+    if view_tokens > hard_cap and budget > 0:
+        budget = max(0, budget // 4)
+        view = _build_view(
+            effective_summary, last_human, user_token_budget=budget
+        )
+        view_tokens = approx_tokens_for_messages(view)
+
+    if new_summary:
+        logger.info(
+            "compacted conversation (codex-local): folded %s messages "
+            "(≈%s→≈%s tokens), through=%s retain_user_tokens=%s",
+            len(to_fold),
+            estimate,
+            view_tokens,
+            last_human,
+            budget,
+        )
+        return view, new_summary, last_human
+
+    logger.info(
+        "compaction fallback without new summary (codex-local): "
+        "through=%s folded=%s prior_summary=%s",
+        last_human,
+        len(to_fold),
+        bool(summary),
+    )
+    return view, summary, last_human
 
 async def call_model(state: State, config):
     logger.info(f"###### call_model ######")
@@ -1780,6 +2021,8 @@ async def call_model(state: State, config):
     logger.info(f"last message: {last_message}")
     
     artifacts = state['artifacts'] if 'artifacts' in state else []
+    conversation_summary = state.get("conversation_summary") or ""
+    conversation_summary_through = int(state.get("conversation_summary_through") or 0)
 
     cfg = config.get("configurable") or {}
     tools = cfg.get("tools") 
@@ -1837,18 +2080,19 @@ async def call_model(state: State, config):
         # Cap again so older checkpointer payloads cannot blow the window.
         messages = cap_tool_messages(messages)
 
-        max_turns = (
-            config.get("configurable", {}).get("max_turns")
-            or config.get("max_turns")
-            or MAX_CONTEXT_TURNS
-        )
-        trimmed = trim_messages_by_human_turns(messages, max_turns)
-        if len(trimmed) < len(messages):
-            logger.info(
-                f"trimmed messages from {len(messages)} to {len(trimmed)} "
-                f"(max_turns={max_turns})"
+        # Codex-local compaction: token-threshold summary + recent users +
+        # current-turn tail (checkpointer/UI history unchanged).
+        messages, conversation_summary, conversation_summary_through = (
+            compact_messages_for_model(
+                messages,
+                prior_summary=conversation_summary,
+                prior_through=conversation_summary_through,
+                context_window=get_model_context_window(
+                    active_model_id, active_model_type
+                ),
             )
-            messages = trimmed
+        )
+
 
         # Strip thinking/reasoning blocks before Bedrock Claude/Nova (GPT history
         # leaves type='reasoning'; which Bedrock rejects with ValidationException).
@@ -1906,7 +2150,12 @@ async def call_model(state: State, config):
         err_msg = traceback.format_exc()
         logger.info(f"error message: {err_msg}")
 
-    return {"messages": [response], "artifacts": artifacts}
+    return {
+        "messages": [response],
+        "artifacts": artifacts,
+        "conversation_summary": conversation_summary,
+        "conversation_summary_through": conversation_summary_through,
+    }
 
 async def should_continue(state: State, config) -> Literal["continue", "end"]:
     logger.info(f"###### should_continue ######")
