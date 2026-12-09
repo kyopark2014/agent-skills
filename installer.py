@@ -48,6 +48,9 @@ agentcore_control_client = boto3.client(
 
 bucket_name = f"storage-for-rag-project-{account_id}-{region}"
 
+# Shared LLM Gateway fallback key (Secrets Manager; mirrored from config.json).
+LLM_GATEWAY_KEY_SECRET_NAME = f"{project_name}/llm-gateway-key"
+
 def setup_logging(log_level=logging.INFO):
     """Setup logging configuration."""
     log_format = "%(asctime)s - %(levelname)s - %(message)s"
@@ -421,11 +424,78 @@ def create_agent_role() -> str:
     return role_arn
 
 
+def _describe_secret_arn(secret_name: str) -> Optional[str]:
+    try:
+        return secrets_client.describe_secret(SecretId=secret_name).get("ARN")
+    except ClientError:
+        return None
+
+
+def ensure_llm_gateway_key_secret(*, preferred_value: Optional[str] = None) -> Optional[str]:
+    """
+    Ensure ``{project}/llm-gateway-key`` exists when a key is available.
+
+    Returns the secret ARN if a non-empty value is stored, otherwise None.
+    """
+    secret_name = LLM_GATEWAY_KEY_SECRET_NAME
+    preferred = (preferred_value or "").strip()
+    current = ""
+
+    try:
+        existing = secrets_client.get_secret_value(SecretId=secret_name)
+        current = (existing.get("SecretString") or "").strip()
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
+        if not preferred:
+            logger.info(f"  Skipping LLM gateway key secret (empty, not created): {secret_name}")
+            return None
+        secrets_client.create_secret(
+            Name=secret_name,
+            Description=f"LLM Gateway fallback API key for {project_name}",
+            SecretString=preferred,
+            Tags=[
+                {"Key": "Name", "Value": secret_name},
+                {"Key": "Project", "Value": project_name},
+            ],
+        )
+        logger.info(f"  ✓ Created LLM gateway key secret: {secret_name}")
+        return _describe_secret_arn(secret_name)
+
+    if preferred and preferred != current:
+        secrets_client.put_secret_value(
+            SecretId=secret_name,
+            SecretString=preferred,
+        )
+        current = preferred
+        logger.info(f"  ✓ Updated LLM gateway key secret: {secret_name}")
+    elif current:
+        logger.info(f"  ✓ Reusing LLM gateway key secret: {secret_name}")
+
+    if not current:
+        logger.info(f"  LLM gateway key secret is empty: {secret_name}")
+        return None
+    return _describe_secret_arn(secret_name)
+
+
+def _preferred_llm_gateway_key_from_config() -> str:
+    try:
+        with open(_application_config_path(), "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        if isinstance(cfg, dict):
+            return (cfg.get("llm_gateway_key") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
 def create_secrets() -> Dict[str, str]:
     """Create Secrets Manager secrets."""
     logger.info("[1/6] Creating Secrets Manager secrets")
     logger.info("Please enter API keys when prompted (press Enter to skip and leave empty):")
-    
+
+    ensure_llm_gateway_key_secret(preferred_value=_preferred_llm_gateway_key_from_config() or None)
+
     secrets = {
         "weather": {
             "name": "openweathermap",

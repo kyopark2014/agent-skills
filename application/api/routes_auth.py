@@ -95,7 +95,7 @@ def local_auth_bypass_enabled(request: Request) -> bool:
 def _llm_gateway_ready() -> bool:
     cfg = utils.load_config()
     url = (cfg.get("llm_gateway_url") or "").strip()
-    key = (cfg.get("llm_gateway_key") or "").strip()
+    key = utils.get_llm_gateway_key()
     return bool(url and key)
 
 

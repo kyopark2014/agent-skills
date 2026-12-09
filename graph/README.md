@@ -118,8 +118,8 @@ python publish_out.py
 
 ## LLM 설정
 
-1. **우선**: `application/config.json`의 `llm_gateway_url` / `llm_gateway_key`
-2. **fallback**(옵션): `LLM_GATEWAY_URL` / `LLM_GATEWAY_KEY` 환경변수
+1. **URL**: `application/config.json`의 `llm_gateway_url` → 없으면 `LLM_GATEWAY_URL`
+2. **Key**: `LLM_GATEWAY_KEY` 환경변수 우선 → 없으면 `config.json`의 `llm_gateway_key`
 3. **gateway 없음**: AWS Bedrock Converse
    - 리전: `GRAPHIFY_BEDROCK_REGION` → `AWS_REGION` → `config.json` `region`
    - 모델: `GRAPHIFY_BEDROCK_MODEL` 또는 `GRAPHIFY_LLM_MODEL` 매핑

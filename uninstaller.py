@@ -23,6 +23,7 @@ AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 vector_index_name = project_name
 cloudfront_comment = "CloudFront-for-rag-project"
 oai_comment = f"OAI for {vector_index_name}"
+LLM_GATEWAY_KEY_SECRET_NAME = f"{project_name}/llm-gateway-key"
 
 sts_client = boto3.client("sts", region_name=region)
 account_id = sts_client.get_caller_identity()["Account"]
@@ -571,12 +572,32 @@ SHARED_API_SECRETS = [
 ]
 
 
+def delete_llm_gateway_key_secret() -> None:
+    """Delete LLM Gateway fallback API key from Secrets Manager."""
+    logger.info("Deleting LLM gateway key secret")
+    secret_name = LLM_GATEWAY_KEY_SECRET_NAME
+    try:
+        secrets_client.delete_secret(
+            SecretId=secret_name,
+            ForceDeleteWithoutRecovery=True,
+        )
+        logger.info(f"  ✓ Deleted Secrets Manager secret: {secret_name}")
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code", "")
+        if code in ("ResourceNotFoundException", "ResourceNotFound"):
+            logger.info(f"  Secret not found: {secret_name}")
+        else:
+            logger.warning(f"  Could not delete secret {secret_name}: {e}")
+
+
 def delete_secrets(delete_shared: bool = False):
     """Delete Secrets Manager secrets.
 
     Shared API secrets (tavily/notion/...) are only deleted when delete_shared is True.
     """
     logger.info("[4/6] Deleting secrets")
+
+    delete_llm_gateway_key_secret()
 
     if delete_shared:
         for secret_name in SHARED_API_SECRETS:

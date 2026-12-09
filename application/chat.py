@@ -100,10 +100,10 @@ notion_access_token: str | None = None
 
 
 def _llm_gateway_settings() -> tuple[str, str] | None:
-    """Load LLM Gateway URL/key from config.json. Returns None if incomplete."""
+    """Resolve gateway URL/key: config URL + env/config key. Returns None if incomplete."""
     runtime_config = utils.load_config()
     url = (runtime_config.get("llm_gateway_url") or "").strip().rstrip("/")
-    key = (runtime_config.get("llm_gateway_key") or "").strip()
+    key = utils.get_llm_gateway_key()
     if not url or not key:
         return None
     return url, key
@@ -870,7 +870,7 @@ def _build_llm_gateway_chat(profile: dict, max_output_tokens: int):
     settings = _llm_gateway_settings()
     if not settings:
         logger.warning(
-            "LLM Gateway enabled but llm_gateway_url/llm_gateway_key missing in config.json; "
+            "LLM Gateway enabled but llm_gateway_url/LLM_GATEWAY_KEY missing; "
             "falling back to Bedrock"
         )
         return None

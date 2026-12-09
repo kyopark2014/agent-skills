@@ -125,7 +125,7 @@ def load_app_config() -> dict[str, Any]:
 
 
 def llm_gateway_settings() -> dict[str, str] | None:
-    """LiteLLM from application/config.json, then env. None if unavailable."""
+    """LiteLLM: URL from config/env, key prefers ``LLM_GATEWAY_KEY`` then config."""
     load_env()
     cfg = load_app_config()
 
@@ -135,12 +135,17 @@ def llm_gateway_settings() -> dict[str, str] | None:
     env_url = (os.getenv("LLM_GATEWAY_URL") or "").strip().rstrip("/")
     env_key = (os.getenv("LLM_GATEWAY_KEY") or "").strip()
 
-    if cfg_url and cfg_key:
-        url, key, source = cfg_url, cfg_key, "application/config.json"
-    elif env_url and env_key:
-        url, key, source = env_url, env_key, "env"
-    else:
+    url = cfg_url or env_url
+    key = env_key or cfg_key
+    if not url or not key:
         return None
+
+    if env_key:
+        source = "env"
+    elif cfg_url and cfg_key:
+        source = "application/config.json"
+    else:
+        source = "config+env"
 
     model = (os.getenv("GRAPHIFY_LLM_MODEL") or DEFAULT_LLM_MODEL).strip()
     return {
