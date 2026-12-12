@@ -82,6 +82,14 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
     return None
 
 
+def _runtime_mcp_url_from_arn(arn: str, mcp_region: str) -> str:
+    encoded = arn.replace(":", "%3A").replace("/", "%2F")
+    return (
+        f"https://bedrock-agentcore.{mcp_region}.amazonaws.com/runtimes/"
+        f"{encoded}/invocations?qualifier=DEFAULT"
+    )
+
+
 def get_use_vault_mcp_url() -> str | None:
     """Streamable-HTTP URL for ob-note use-vault AgentCore Runtime MCP (IAM SigV4)."""
     configured = (
@@ -106,11 +114,35 @@ def get_use_vault_mcp_url() -> str | None:
         or region
         or "us-west-2"
     )
-    encoded = arn.replace(":", "%3A").replace("/", "%2F")
-    return (
-        f"https://bedrock-agentcore.{r}.amazonaws.com/runtimes/"
-        f"{encoded}/invocations?qualifier=DEFAULT"
+    return _runtime_mcp_url_from_arn(arn, r)
+
+
+def get_korea_weather_mcp_url() -> str | None:
+    """Streamable-HTTP URL for korea-weather AgentCore Runtime MCP (IAM SigV4)."""
+    configured = (
+        config.get("korea_weather_mcp_url")
+        or os.environ.get("korea_weather_mcp_url")
+        or os.environ.get("KOREA_WEATHER_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    arn = (
+        config.get("korea_weather_mcp_runtime_arn")
+        or os.environ.get("korea_weather_mcp_runtime_arn")
+        or os.environ.get("KOREA_WEATHER_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        return None
+    r = (
+        config.get("korea_weather_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
     )
+    return _runtime_mcp_url_from_arn(arn, r)
 
 
 def get_aws_context_mcp_url() -> str:
@@ -712,14 +744,30 @@ def load_config(mcp_type):
             }
         }
 
-    elif mcp_type == "weather":
+    elif mcp_type in ("korea-weather", "weather"):
+        # Remote AgentCore Runtime (agentic-work korea-weather). Legacy UI
+        # name "weather" maps to the same endpoint.
+        mcp_url = get_korea_weather_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "korea-weather MCP skipped: korea_weather_mcp_url / "
+                "korea_weather_mcp_runtime_arn not configured."
+            )
+            return {}
+        auth_region = (
+            config.get("korea_weather_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
         return {
             "mcpServers": {
-                "weather": {
-                    "command": "python",
-                    "args": [
-                        f"{workingDir}/mcp_server_weather.py"
-                    ]
+                "korea-weather": {
+                    "type": "streamable_http",
+                    "url": mcp_url,
+                    "auth_type": "aws_sigv4",
+                    "auth_region": auth_region,
+                    "auth_service": "bedrock-agentcore",
                 }
             }
         }

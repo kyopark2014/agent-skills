@@ -9,7 +9,6 @@ import {
   buildNewTaskDefaults,
   mostRecentlyUpdatedTask,
   sortTasks,
-  titleFromFileName,
 } from "./services/taskService";
 import {
   applyRunDraftToMessages,
@@ -20,17 +19,13 @@ import {
   shouldAppendAssistantMessage,
   stabilizeMessageKeys,
 } from "./services/messageService";
-import { api, type DrawingSummary, type UploadDrawing } from "./api";
-import { seedTaskLoadedFile } from "./hooks/useFileUpload";
+import { api } from "./api";
 import type { AppConfig, Message, Task } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { ChatThread } from "./components/ChatThread";
 import { ChatInput } from "./components/ChatInput";
 import { GoogleLoginModal } from "./components/GoogleLoginModal";
 import { Dashboard } from "./components/Dashboard";
-import { DrawingListView } from "./components/DrawingListView";
-import { DrawingView } from "./components/DrawingView";
-import { UploadDrawingListView } from "./components/UploadDrawingListView";
 import {
   SIDEBAR_W_DEFAULT,
   clampSidebarWidth,
@@ -50,7 +45,6 @@ const MOBILE_BREAKPOINT_PX = 768;
 const BOOT_ERROR_MESSAGE =
   "Failed to load application configuration. Please try again.";
 const TASK_ERROR_MESSAGE = "Task operation failed. Please try again.";
-const UPLOAD_START_PROMPT = "drawing-areasizing으로 분석하세요.";
 const CHAT_ERROR_MESSAGE = "Failed to send message. Please try again.";
 const LOAD_MESSAGES_ERROR_MESSAGE =
   "Failed to load messages. Please try again.";
@@ -75,11 +69,8 @@ export default function App() {
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const sidebarWidthRef = useRef(sidebarWidth);
   sidebarWidthRef.current = sidebarWidth;
-  const [view, setView] = useState<"chat" | "dashboard" | "drawings" | "drawing" | "uploads">("chat");
-  const [drawingReturnView, setDrawingReturnView] = useState<"drawings" | "uploads">("drawings");
+  const [view, setView] = useState<"chat" | "dashboard">("chat");
   const [chatDraft, setChatDraft] = useState<{ taskId: string; text: string } | null>(null);
-  const [activeDrawingId, setActiveDrawingId] = useState<string | null>(null);
-  const [activeFloorId, setActiveFloorId] = useState<string | null>(null);
   const [queuedByTaskId, setQueuedByTaskId] = useState<
     Record<string, QueuedMessage[]>
   >({});
@@ -474,71 +465,6 @@ export default function App() {
     if (config?.projectName) {
       document.title = formatBrandTitle(config.projectName);
     }
-  }
-
-  async function handleStartUploadDrawing(file: UploadDrawing) {
-    if (!config) {
-      throw new Error("로그인이 필요합니다.");
-    }
-    // Use per-user Settings defaults (shared across tasks), not activeTask.
-    const task = await appDataService.createTask({
-      ...buildNewTaskDefaults(config),
-      title: titleFromFileName(file.file_name),
-    });
-    seedTaskLoadedFile(task.id, {
-      path: file.workspace_path,
-      name: file.file_name,
-      size: file.size,
-    });
-    try {
-      await api.linkDrawingTask({
-        file_name: file.file_name,
-        task_id: task.id,
-        drawing_id: file.drawing_id,
-      });
-    } catch (err) {
-      uiError("drawing:task-link failed", err);
-    }
-    setTasks((prev) => [task, ...prev]);
-    setActiveTaskId(task.id);
-    setMessages([]);
-    setChatDraft({ taskId: task.id, text: UPLOAD_START_PROMPT });
-    setConfig((prev) =>
-      prev
-        ? {
-            ...prev,
-            default_model: task.model_name,
-            default_skills: task.skills,
-            default_mcp_servers: task.mcp_servers,
-            default_guardrail_enabled: task.guardrail_enabled,
-            default_memory_enabled: task.memory_enabled,
-            default_llm_gateway_enabled: task.llm_gateway_enabled,
-          }
-        : prev,
-    );
-    setView("chat");
-    setSidebarOpen(false);
-  }
-
-  async function handleRestartDrawing(drawing: DrawingSummary) {
-    const sourceName = (drawing.source_filename || "").trim();
-    if (!sourceName) {
-      throw new Error("원본 파일 이름이 없어 재시작할 수 없습니다.");
-    }
-    const needle = sourceName.toLowerCase();
-    const { files } = await api.listUploadDrawings();
-    const file =
-      files.find((item) => item.drawing_id === drawing.drawing_id) ||
-      files.find((item) => (item.file_name || "").toLowerCase() === needle);
-    if (!file) {
-      throw new Error(
-        "업로드 폴더에 원본 도면이 없어 재시작할 수 없습니다. 도면 가져오기에서 파일을 확인하세요.",
-      );
-    }
-    await handleStartUploadDrawing({
-      ...file,
-      drawing_id: drawing.drawing_id,
-    });
   }
 
   async function handleNewTask() {
@@ -1028,11 +954,6 @@ export default function App() {
               }
             : undefined
         }
-        drawingActive={view === "drawings" || view === "drawing" || view === "uploads"}
-        onOpenDrawing={() => {
-          setView("drawings");
-          setSidebarOpen(false);
-        }}
         onRefreshConfig={refreshConfig}
         sidebarResizing={sidebarResizing}
         onSidebarResizeStart={onSidebarResizeStart}
@@ -1041,43 +962,6 @@ export default function App() {
       <div className="main-panel">
         {view === "dashboard" ? (
           <Dashboard onBack={() => setView("chat")} />
-        ) : view === "drawing" && activeDrawingId ? (
-          <DrawingView
-            key={activeDrawingId}
-            drawingId={activeDrawingId}
-            initialFloor={activeFloorId}
-            onMenuClick={() => setSidebarOpen(true)}
-            onBack={() => setView(drawingReturnView)}
-          />
-        ) : view === "uploads" ? (
-          <UploadDrawingListView
-            onMenuClick={() => setSidebarOpen(true)}
-            onBackToDrawings={() => setView("drawings")}
-            onBackToChat={() => setView("chat")}
-            onOpen={(drawingId) => {
-              setActiveDrawingId(drawingId);
-              setActiveFloorId(null);
-              setDrawingReturnView("uploads");
-              setView("drawing");
-            }}
-            onStart={handleStartUploadDrawing}
-          />
-        ) : view === "drawings" ? (
-          <DrawingListView
-            onMenuClick={() => setSidebarOpen(true)}
-            onBack={() => setView("chat")}
-            onOpenUploads={() => setView("uploads")}
-            onOpen={(drawingId, floorId) => {
-              setActiveDrawingId(drawingId);
-              setActiveFloorId(floorId ?? null);
-              setDrawingReturnView("drawings");
-              setView("drawing");
-            }}
-            onOpenLog={(taskId) => {
-              void handleSelectTask(taskId);
-            }}
-            onRestart={handleRestartDrawing}
-          />
         ) : (
           <ChatThread
             messages={messages}

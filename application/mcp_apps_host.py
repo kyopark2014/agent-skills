@@ -13,7 +13,14 @@ _APP_BY_TOOL: dict[str, dict[str, Any]] = {}
 
 # Servers whose ui:// resources the web host reads via GET /api/mcp-apps/resource
 # (HTML is not inlined into every tool result).
-HOST_FETCHED_SERVERS = frozenset({"weather", "notion-remote", "use-vault", "excalidraw"})
+HOST_FETCHED_SERVERS = frozenset(
+    {"korea-weather", "notion-remote", "use-vault", "excalidraw"}
+)
+
+# Names an MCP server declares for itself, as older stored mcpApp payloads carried them.
+_SERVER_ALIASES = {
+    "weather": "korea-weather",
+}
 
 NOTION_IFRAME_TOOLS = frozenset(
     {
@@ -23,6 +30,16 @@ NOTION_IFRAME_TOOLS = frozenset(
         "notion-list-favorite-pages",
         "notion-list-private-pages",
         "notion-list-shared-pages",
+    }
+)
+
+# korea-weather (AgentCore Runtime): chart UI refresh tools.
+WEATHER_IFRAME_TOOLS = frozenset(
+    {
+        "get_weather",
+        "get_short_term_forecast",
+        "get_metropolitan_weather",
+        "recall_home_location",
     }
 )
 
@@ -54,7 +71,10 @@ _REMOTE_OAUTH_MCPS: dict[str, tuple[str, frozenset[str]]] = {
     "notion-remote": ("notion_auth", NOTION_IFRAME_TOOLS),
 }
 # Servers reached with local AWS credentials / ECS task role (SigV4).
-_IAM_MCPS: dict[str, frozenset[str]] = {"use-vault": VAULT_IFRAME_TOOLS}
+_IAM_MCPS: dict[str, frozenset[str]] = {
+    "use-vault": VAULT_IFRAME_TOOLS,
+    "korea-weather": WEATHER_IFRAME_TOOLS,
+}
 _PUBLIC_HTTP_MCPS: dict[str, tuple[str, frozenset[str]]] = {
     "excalidraw": (EXCALIDRAW_MCP_URL, EXCALIDRAW_IFRAME_TOOLS),
 }
@@ -127,38 +147,13 @@ def get_tool_app(tool_name: str | None) -> dict[str, Any] | None:
     return _APP_BY_TOOL.get(tool_name)
 
 
-def _fallback_weather_app(tool_name: str) -> dict[str, Any] | None:
-    """Last-resort UI for weather tools when Apps cache was not warmed."""
-    if tool_name not in {
-        "get_weather",
-        "get_short_term_forecast",
-        "get_metropolitan_weather",
-    }:
-        return None
-    try:
-        from application.mcp_server_weather import VIEW_URI, WEATHER_HTML
-    except Exception as exc:
-        logger.warning("weather UI fallback import failed: %s", exc)
-        return None
-    register_tool_app(
-        tool_name,
-        resource_uri=VIEW_URI,
-        html=WEATHER_HTML,
-        mcp_server="weather",
-        csp={"resourceDomains": ["https://www.weather.go.kr"]},
-    )
-    return get_tool_app(tool_name)
-
-
 def build_app_payload(
     tool_name: str | None,
     tool_result_text: str,
     structured_content: Any = None,
     tool_input: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    app = get_tool_app(tool_name) or (
-        _fallback_weather_app(tool_name) if tool_name else None
-    )
+    app = get_tool_app(tool_name)
     if not app:
         return None
     tool_result: dict[str, Any] = {
@@ -168,7 +163,7 @@ def build_app_payload(
     if structured_content is not None:
         tool_result["structuredContent"] = structured_content
     payload: dict[str, Any] = {**app, "toolResult": tool_result}
-    if payload.get("mcpServer") in HOST_FETCHED_SERVERS:
+    if normalize_server(payload.get("mcpServer")) in HOST_FETCHED_SERVERS:
         # The web host reads the ui:// resource itself (and applies its _meta.ui.csp).
         payload.pop("html", None)
         payload.pop("csp", None)
@@ -268,11 +263,11 @@ async def cache_apps_from_adapter(
         uri = extract_ui_resource_uri(metadata)
         if not uri:
             continue
-        if fallback_server_name in HOST_FETCHED_SERVERS:
+        if normalize_server(fallback_server_name) in HOST_FETCHED_SERVERS:
             register_tool_app(
                 tool.name,
                 resource_uri=uri,
-                mcp_server=fallback_server_name,
+                mcp_server=normalize_server(fallback_server_name),
             )
             registered += 1
             continue
@@ -297,11 +292,12 @@ async def cache_apps_from_adapter(
 
 
 def normalize_server(name: str | None) -> str:
-    return (name or "").strip().lower()
+    """Canonical server key (lower-case, declared-name aliases resolved)."""
+    server = (name or "").strip().lower()
+    return _SERVER_ALIASES.get(server, server)
 
 
-def _use_vault_endpoint() -> tuple[str, str]:
-    """``(streamable-http URL, region)`` for the use-vault AgentCore Runtime."""
+def _merged_mcp_config() -> dict[str, Any]:
     from application import mcp_config
 
     cfg = mcp_config.config if isinstance(getattr(mcp_config, "config", None), dict) else {}
@@ -313,6 +309,14 @@ def _use_vault_endpoint() -> tuple[str, str]:
             cfg = {**cfg, **loaded}
     except Exception:
         pass
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def _use_vault_endpoint() -> tuple[str, str]:
+    """``(streamable-http URL, region)`` for the use-vault AgentCore Runtime."""
+    from application import mcp_config
+
+    cfg = _merged_mcp_config()
     region = (
         cfg.get("use_vault_mcp_region")
         or cfg.get("region")
@@ -323,6 +327,26 @@ def _use_vault_endpoint() -> tuple[str, str]:
     if not url:
         raise ValueError(
             "use-vault MCP runtime was not found (set use_vault_mcp_url / use_vault_mcp_runtime_arn)"
+        )
+    return url, str(region)
+
+
+def _korea_weather_endpoint() -> tuple[str, str]:
+    """``(streamable-http URL, region)`` for the korea-weather AgentCore Runtime."""
+    from application import mcp_config
+
+    cfg = _merged_mcp_config()
+    region = (
+        cfg.get("korea_weather_mcp_region")
+        or cfg.get("region")
+        or os.environ.get("AWS_REGION")
+        or "us-west-2"
+    )
+    url = (mcp_config.get_korea_weather_mcp_url() or "").strip()
+    if not url:
+        raise ValueError(
+            "korea-weather MCP runtime was not found "
+            "(set korea_weather_mcp_url / korea_weather_mcp_runtime_arn)"
         )
     return url, str(region)
 
@@ -358,7 +382,10 @@ async def remote_session(server: str, user_id: str | None):
     if server in _IAM_MCPS:
         from application import agentcore_sigv4_auth
 
-        url, region = await asyncio.to_thread(_use_vault_endpoint)
+        if server == "korea-weather":
+            url, region = await asyncio.to_thread(_korea_weather_endpoint)
+        else:
+            url, region = await asyncio.to_thread(_use_vault_endpoint)
         http = create_mcp_http_client(
             auth=agentcore_sigv4_auth.AgentCoreSigV4Auth(region),
             timeout=None,

@@ -2330,17 +2330,11 @@ def append_tool_guidance_to_prompt(
             "다른 Agent Context로 바꾸지 말고 agentic-work-context만 조회하세요."
         )
 
-    if "weather" in selected:
+    if selected & {"korea-weather", "weather"}:
         extras.append(
-            "날씨 조회 시 weather MCP 도구를 우선 사용하세요: "
-            "`get_weather` 또는 `get_short_term_forecast` "
-            "(호환: `get_metropolitan_weather`). "
-            "이 도구들은 기상청 단기예보 종합"
-            "(https://www.weather.go.kr/w/forecast/overall/short-term.do)을 "
-            "지역별로 조회하고 채팅에 인터랙티브 UI(MCP Apps)를 렌더합니다. "
-            "전국/서울/부산/제주/강원 등 권역 예보에는 반드시 위 MCP 도구를 호출하고, "
-            "korea-weather skill/`execute_code`로 대체하지 마세요. "
-            "읍면동 단위 상세 동네예보가 필요할 때만 korea-weather skill을 사용하세요."
+            "한국 날씨는 korea-weather MCP의 get_weather 등을 사용하세요. "
+            "상세 규칙은 korea-weather skill을 따르세요. "
+            "Bash/execute_code로 대체하지 마세요."
         )
 
     if selected & {"notion-remote", "notion remote", "notion_remote"}:

@@ -32,8 +32,8 @@
         "s3_files_vault_mount_path": "/mnt/vault"
       },
       "use_vault_mcp": {
-        "runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/use_vault_of_ob_note-n7fevGGI5a",
-        "ecr_repository": "use_vault_of_ob_note",
+        "runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/use_vault-UPOyyY2g0n",
+        "ecr_repository": "use_vault",
         "region": "us-west-2"
       },
       "deploy": {

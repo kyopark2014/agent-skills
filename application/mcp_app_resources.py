@@ -1,7 +1,7 @@
 """`ui://` resources for MCP Apps, read by the web host (GET /api/mcp-apps/resource).
 
 Sources, per server:
-  weather        built into this app (application/mcp_server_weather.py)
+  korea-weather  read from the korea-weather MCP runtime (SigV4, ECS task role)
   notion-remote  viewer shipped with this app (application/mcp_app_views/)
   use-vault      read from the use-vault MCP runtime (SigV4)
   excalidraw     read from mcp.excalidraw.com (public Streamable HTTP, no auth)
@@ -26,24 +26,16 @@ MIME = "text/html;profile=mcp-app"
 
 NOTION_VIEWER_URI = "ui://agent-skills/notion-viewer.html"
 
+# Remote servers: only these URI prefixes may be read through the host.
+# korea-weather accepts the current prefix plus the legacy kma-short-term URI
+# still served by some deployed MCP images.
 _REMOTE_URI_PREFIX = {
     "use-vault": "ui://vault/",
+    "korea-weather": ("ui://korea-weather/", "ui://kma-short-term/"),
     "excalidraw": "ui://excalidraw/",
 }
 
 _cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
-
-
-def _local_weather(uri: str) -> dict[str, Any]:
-    from application.mcp_server_weather import VIEW_URI, WEATHER_HTML
-
-    if uri != VIEW_URI:
-        raise ValueError(f"Unknown weather resource: {uri}")
-    return {
-        "html": WEATHER_HTML,
-        "mimeType": MIME,
-        "meta": {"csp": {"resourceDomains": ["https://www.weather.go.kr"]}},
-    }
 
 
 def _local_notion(uri: str) -> dict[str, Any]:
@@ -57,12 +49,14 @@ def _local_notion(uri: str) -> dict[str, Any]:
     return {"html": html, "mimeType": MIME, "meta": {"csp": {}, "prefersBorder": False}}
 
 
-_LOCAL = {"weather": _local_weather, "notion-remote": _local_notion}
+_LOCAL = {"notion-remote": _local_notion}
 
 
 async def _read_remote(server: str, uri: str, user_id: str | None) -> dict[str, Any]:
-    prefix = _REMOTE_URI_PREFIX[server]
-    if not uri.startswith(prefix):
+    prefixes = _REMOTE_URI_PREFIX[server]
+    if isinstance(prefixes, str):
+        prefixes = (prefixes,)
+    if not any(uri.startswith(p) for p in prefixes):
         raise ValueError(f"{server} resource not allowed: {uri}")
     async with mcp_apps_host.remote_session(server, user_id) as session:
         result = await session.read_resource(uri)
