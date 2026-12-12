@@ -1628,13 +1628,6 @@ def _log_prompt_cache_usage(response: AIMessage) -> None:
         )
 
 
-    human_indices = [i for i, msg in enumerate(messages) if isinstance(msg, HumanMessage)]
-    if len(human_indices) <= max_turns:
-        return messages
-
-    return messages[human_indices[-max_turns]:]
-
-
 def approx_tokens_for_message(msg) -> int:
     tokens = approx_tokens_from_text(_tool_content_to_text(getattr(msg, "content", "")))
     if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
