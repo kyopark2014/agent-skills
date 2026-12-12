@@ -442,7 +442,9 @@ async def call_mcp_tool(
     user_id: str | None = None,
 ) -> dict[str, Any]:
     """Call one MCP tool (iframe refresh / in-app actions)."""
+    from fastmcp import Client as FastMCPClient
     from langchain.mcp import MCPAdapter
+    from mcp.client import advertise as mcp_advertise
 
     from application import mcp_config
 
@@ -477,7 +479,17 @@ async def call_mcp_tool(
     except Exception as exc:
         logger.warning("MCP params conversion skipped: %s", exc)
 
-    async with MCPAdapter({"mcpServers": server_params}) as adapter:
+    # Same capability as chat.py: this host renders MCP Apps.
+    mcp_client = FastMCPClient(
+        {"mcpServers": server_params},
+        extensions=[
+            mcp_advertise(
+                "io.modelcontextprotocol/ui",
+                {"mimeTypes": ["text/html;profile=mcp-app"]},
+            )
+        ],
+    )
+    async with MCPAdapter(mcp_client) as adapter:
         tools = await adapter.list_tools()
         match = next((t for t in tools if t.name == tool_name), None)
         if match is None:
