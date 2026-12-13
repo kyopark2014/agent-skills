@@ -31,13 +31,18 @@ import {
   CloseIcon,
 } from "./SidebarIcons";
 
-type DrawerKind = "skill" | "mcp" | "model" | "appearance" | "documents" | null;
-
-const LLM_GATEWAY_NOT_CONFIGURED =
-  "LLM Gateway가 설정되어 있지 않아 활성화할 수 없습니다. 관리자에게 설정을 요청하세요.";
+type DrawerKind =
+  | "skill"
+  | "mcp"
+  | "model"
+  | "appearance"
+  | "documents"
+  | "knowledge"
+  | null;
 
 const THEME_OPTIONS = ["Light", "Dark"] as const;
 const DOCUMENTS_OPTIONS = ["Projects", "Drawings", "Configure"] as const;
+const KNOWLEDGE_ACTIONS = ["Sync", "Rebuild", "Graph"] as const;
 
 function themeToLabel(theme: Theme): string {
   return theme === "light" ? "Light" : "Dark";
@@ -99,6 +104,7 @@ export function Sidebar({
   const modelBtnRef = useRef<HTMLButtonElement>(null);
   const appearanceBtnRef = useRef<HTMLButtonElement>(null);
   const documentsBtnRef = useRef<HTMLButtonElement>(null);
+  const knowledgeBtnRef = useRef<HTMLButtonElement>(null);
   const settingsSectionRef = useRef<HTMLDivElement>(null);
   const [llmGatewayOpen, setLlmGatewayOpen] = useState(false);
   const [knowledgeGraphOpen, setKnowledgeGraphOpen] = useState(false);
@@ -120,6 +126,10 @@ export function Sidebar({
     aggregated?: boolean | null;
   } | null>(null);
   const [documentsSyncPopupOpen, setDocumentsSyncPopupOpen] = useState(false);
+  const [knowledgeSyncBusy, setKnowledgeSyncBusy] = useState(false);
+  const [knowledgeSyncMessage, setKnowledgeSyncMessage] = useState<string | null>(null);
+  const [knowledgeSyncPopupOpen, setKnowledgeSyncPopupOpen] = useState(false);
+  const [knowledgeSyncTitle, setKnowledgeSyncTitle] = useState("Conversation Map Sync");
   const { theme, setTheme } = useTheme();
   const skills = activeTask?.skills ?? config?.default_skills ?? [];
   const mcpServers = activeTask?.mcp_servers ?? config?.default_mcp_servers ?? [];
@@ -298,6 +308,116 @@ export function Sidebar({
     setSettingsExpanded(false);
   }
 
+  async function handleKnowledgeAction(choice: string) {
+    if (choice === "On" || choice === "Off") {
+      // Label shows current state; click toggles the opposite.
+      const enabled = choice === "Off";
+      try {
+        await onPatchKnowledgeGraphEnabled?.(enabled);
+      } finally {
+        handleSettingApplied();
+      }
+      return;
+    }
+    if (choice === "Graph") {
+      setKnowledgeGraphOpen(true);
+      handleSettingApplied();
+      return;
+    }
+    if (choice !== "Sync" && choice !== "Rebuild") return;
+    const force = choice === "Rebuild";
+    const label = force ? "Rebuild" : "동기화";
+    setKnowledgeSyncTitle(force ? "Conversation Map Rebuild" : "Conversation Map Sync");
+    setKnowledgeSyncPopupOpen(true);
+    setKnowledgeSyncBusy(true);
+    setKnowledgeSyncMessage(
+      force
+        ? "Conversation Map 전체 재빌드를 시작합니다…"
+        : "Conversation Map 동기화를 시작합니다…",
+    );
+    try {
+      const result = await api.rebuildGraph(force);
+      const status = result.status;
+      if (status === "error") {
+        setKnowledgeSyncBusy(false);
+        setKnowledgeSyncMessage(
+          result.error || `Conversation Map ${label}에 실패했습니다.`,
+        );
+      } else if (status === "skipped_cooldown") {
+        setKnowledgeSyncBusy(false);
+        setKnowledgeSyncMessage(
+          force
+            ? "이미 재빌드가 진행 중이거나 잠시 대기 중입니다."
+            : "잠시 후 다시 동기화할 수 있습니다.",
+        );
+      } else if (status === "disabled") {
+        setKnowledgeSyncBusy(false);
+        setKnowledgeSyncMessage(
+          "Conversation Map이 Off 상태입니다. On으로 켠 뒤 다시 시도하세요.",
+        );
+      } else if (status === "queued" || status === "running") {
+        setKnowledgeSyncBusy(true);
+        setKnowledgeSyncMessage(
+          result.message ||
+            (force
+              ? "Conversation Map 전체 재빌드를 백그라운드에서 실행 중입니다."
+              : "Conversation Map 동기화를 백그라운드에서 실행 중입니다."),
+        );
+      } else {
+        setKnowledgeSyncBusy(false);
+        setKnowledgeSyncMessage(
+          force
+            ? "Conversation Map 재빌드가 완료되었습니다."
+            : "Conversation Map 동기화가 완료되었습니다.",
+        );
+      }
+    } catch (err) {
+      setKnowledgeSyncBusy(false);
+      setKnowledgeSyncMessage(
+        err instanceof Error ? err.message : `Conversation Map ${label}에 실패했습니다.`,
+      );
+    } finally {
+      handleSettingApplied();
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    async function pollKnowledgeSync() {
+      try {
+        const next = await api.getGraphStatus();
+        if (cancelled) return;
+        const busy = next.status === "queued" || next.status === "running";
+        setKnowledgeSyncBusy(busy);
+        if (busy) {
+          setKnowledgeSyncMessage(
+            next.message || "Conversation Map 동기화를 백그라운드에서 실행 중입니다.",
+          );
+          timer = setTimeout(pollKnowledgeSync, 2500);
+          return;
+        }
+        if (next.status === "ready") {
+          setKnowledgeSyncMessage("Conversation Map 동기화가 완료되었습니다.");
+        } else if (next.status === "error") {
+          setKnowledgeSyncMessage(next.error || "Conversation Map 동기화에 실패했습니다.");
+        }
+      } catch {
+        if (cancelled) return;
+        if (knowledgeSyncBusy) {
+          timer = setTimeout(pollKnowledgeSync, 4000);
+        }
+      }
+    }
+
+    void pollKnowledgeSync();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [knowledgeSyncBusy]);
+
   return (
     <>
       <aside className={`sidebar${open ? " sidebar-panel-open" : ""}`}>
@@ -308,12 +428,12 @@ export function Sidebar({
               className={`brand brand-graph-btn${knowledgeGraphEnabled ? "" : " is-disabled"}`}
               title={
                 knowledgeGraphEnabled
-                  ? "Knowledge Graph 보기"
-                  : "Knowledge Graph가 꺼져 있습니다"
+                  ? "Conversation Map 보기"
+                  : "Conversation Map이 꺼져 있습니다"
               }
               aria-label={
                 knowledgeGraphEnabled
-                  ? `${brandTitle} Knowledge Graph 보기`
+                  ? `${brandTitle} Conversation Map 보기`
                   : brandTitle
               }
               aria-disabled={!knowledgeGraphEnabled}
@@ -457,6 +577,34 @@ export function Sidebar({
                 <McpIcon className="sidebar-icon" />
                 <span>MCP ({mcpServers.length})</span>
               </button>
+              <button
+                ref={documentsBtnRef}
+                type="button"
+                className={`sidebar-menu-btn${drawer === "documents" || documentsSyncBusy ? " is-active" : ""}`}
+                aria-expanded={drawer === "documents"}
+                aria-haspopup="dialog"
+                title={documentsSyncMessage ?? "Documents"}
+                onClick={() => toggleDrawer("documents")}
+              >
+                <DocumentsIcon className="sidebar-icon" />
+                <span>{documentsSyncBusy ? "Documents (Syncing…)" : "Documents"}</span>
+              </button>
+              <button
+                ref={knowledgeBtnRef}
+                type="button"
+                className={`sidebar-menu-btn${drawer === "knowledge" || knowledgeSyncBusy ? " is-active" : ""}`}
+                aria-expanded={drawer === "knowledge"}
+                aria-haspopup="dialog"
+                title={knowledgeSyncMessage ?? "Conversation Map"}
+                onClick={() => toggleDrawer("knowledge")}
+              >
+                <KnowledgeGraphIcon className="sidebar-icon" />
+                <span>
+                  {knowledgeSyncBusy
+                    ? "Conversation Map (Syncing…)"
+                    : "Conversation Map"}
+                </span>
+              </button>
               <label className="sidebar-menu-btn settings-toggle">
                 <GuardrailIcon className="sidebar-icon" />
                 <span>Guardrail</span>
@@ -489,47 +637,47 @@ export function Sidebar({
                   }}
                 />
               </label>
-              <label className="sidebar-menu-btn settings-toggle">
-                <KnowledgeGraphIcon className="sidebar-icon" />
-                <span>Knowledge Graph</span>
+              <div className="sidebar-menu-btn settings-toggle">
+                <button
+                  type="button"
+                  className="sidebar-llm-gateway-open"
+                  disabled={!activeTask}
+                  title="LLM Gateway URL/Key 설정"
+                  onClick={() => setLlmGatewayOpen(true)}
+                >
+                  <LlmGatewayIcon className="sidebar-icon" />
+                  <span>LLM Gateway</span>
+                </button>
                 <input
                   type="checkbox"
-                  checked={knowledgeGraphEnabled}
+                  checked={llmGatewayEnabled}
+                  disabled={
+                    !activeTask ||
+                    (!llmGatewayEnabled &&
+                      !Boolean(config?.llm_gateway_configured))
+                  }
+                  title={
+                    llmGatewayEnabled
+                      ? "모든 태스크에서 LLM Gateway 끄기"
+                      : Boolean(config?.llm_gateway_configured)
+                        ? "모든 태스크에서 LLM Gateway 켜기"
+                        : "먼저 LLM Gateway 이름으로 설정을 여세요"
+                  }
                   onChange={(e) => {
-                    const enabled = e.target.checked;
-                    void (async () => {
-                      try {
-                        await onPatchKnowledgeGraphEnabled?.(enabled);
-                      } finally {
-                        handleSettingApplied();
-                      }
-                    })();
+                    if (!activeTask) return;
+                    const next = e.target.checked;
+                    if (next && !Boolean(config?.llm_gateway_configured)) {
+                      e.preventDefault();
+                      setLlmGatewayOpen(true);
+                      return;
+                    }
+                    void onPatchTask(activeTask.id, {
+                      llm_gateway_enabled: next,
+                    });
+                    handleSettingApplied();
                   }}
                 />
-              </label>
-              <button
-                type="button"
-                className={`sidebar-menu-btn${llmGatewayOpen ? " is-active" : ""}`}
-                disabled={!activeTask}
-                onClick={() => setLlmGatewayOpen(true)}
-              >
-                <LlmGatewayIcon className="sidebar-icon" />
-                <span>
-                  LLM Gateway{llmGatewayEnabled ? " (On)" : ""}
-                </span>
-              </button>
-              <button
-                ref={documentsBtnRef}
-                type="button"
-                className={`sidebar-menu-btn${drawer === "documents" || documentsSyncBusy ? " is-active" : ""}`}
-                aria-expanded={drawer === "documents"}
-                aria-haspopup="dialog"
-                title={documentsSyncMessage ?? "Documents"}
-                onClick={() => toggleDrawer("documents")}
-              >
-                <DocumentsIcon className="sidebar-icon" />
-                <span>{documentsSyncBusy ? "Documents (Syncing…)" : "Documents"}</span>
-              </button>
+              </div>
               <button
                 ref={appearanceBtnRef}
                 type="button"
@@ -678,11 +826,27 @@ export function Sidebar({
           onClose={handleDrawerClose}
         />
       )}
+      {drawer === "knowledge" && (
+        <ConfigDrawer
+          title="Conversation Map"
+          options={[
+            ...KNOWLEDGE_ACTIONS,
+            knowledgeGraphEnabled ? "On" : "Off",
+          ]}
+          selected={[]}
+          mode="single"
+          anchorEl={knowledgeBtnRef.current}
+          onChange={(next) => {
+            if (next[0]) void handleKnowledgeAction(next[0]);
+          }}
+          onClose={handleDrawerClose}
+        />
+      )}
 
-      {knowledgeGraphOpen && knowledgeGraphEnabled && (
+      {knowledgeGraphOpen && (
         <KnowledgeGraphModal
           userId={userId}
-          title={brandTitle}
+          title={`${brandTitle} Conversation Map`}
           onClose={() => setKnowledgeGraphOpen(false)}
         />
       )}
@@ -692,40 +856,9 @@ export function Sidebar({
           enabled={llmGatewayEnabled}
           isAdmin={Boolean(config?.is_admin)}
           gatewayConfigured={Boolean(config?.llm_gateway_configured)}
-          onConfirmEnable={async (uiModels) => {
-            const refreshed = await onRefreshConfig?.();
-            const gatewayStatus = await api.getLlmGateway();
-            const configured = Boolean(
-              gatewayStatus.configured ||
-                (refreshed &&
-                  "llm_gateway_configured" in refreshed &&
-                  refreshed.llm_gateway_configured),
-            );
-            if (!configured) {
-              throw new Error(LLM_GATEWAY_NOT_CONFIGURED);
-            }
-            const gatewayList =
-              uiModels && uiModels.length > 0
-                ? uiModels
-                : refreshed && "gateway_models" in refreshed
-                  ? (refreshed.gateway_models ?? [])
-                  : (config?.gateway_models ?? []);
-            const defaultGw =
-              refreshed && "default_gateway_model" in refreshed
-                ? refreshed.default_gateway_model
-                : config?.default_gateway_model;
-            const patch: Partial<Task> = { llm_gateway_enabled: true };
-            if (gatewayList.length > 0 && !gatewayList.includes(modelName)) {
-              patch.model_name =
-                defaultGw && gatewayList.includes(defaultGw)
-                  ? defaultGw
-                  : gatewayList[0];
-            }
-            await onPatchTask(activeTask.id, patch);
+          onSaved={async () => {
+            await onRefreshConfig?.();
           }}
-          onDisable={() =>
-            onPatchTask(activeTask.id, { llm_gateway_enabled: false })
-          }
           onClose={() => {
             setLlmGatewayOpen(false);
             setSettingsExpanded(false);
@@ -755,6 +888,14 @@ export function Sidebar({
           message={documentsSyncMessage}
           progress={documentsSyncProgress}
           onClose={() => setDocumentsSyncPopupOpen(false)}
+        />
+      )}
+      {knowledgeSyncPopupOpen && (
+        <SyncProgressModal
+          title={knowledgeSyncTitle}
+          busy={knowledgeSyncBusy}
+          message={knowledgeSyncMessage}
+          onClose={() => setKnowledgeSyncPopupOpen(false)}
         />
       )}
     </>

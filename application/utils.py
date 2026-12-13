@@ -426,7 +426,7 @@ def save_user_settings(user_id: str | None, **updates: object) -> dict[str, obje
 
 
 def is_knowledge_graph_enabled(user_id: str | None) -> bool:
-    """True when Knowledge Graph feature is on (default)."""
+    """True when Conversation Map feature is on (default)."""
     return bool(load_user_settings(user_id).get("knowledge_graph_enabled", True))
 
 
@@ -439,7 +439,7 @@ def is_hybrid_graph_search_enabled() -> bool:
 
 
 def get_graph_pattern(user_id: str | None) -> str:
-    """Selected Knowledge Graph HTML pattern (pattern1|pattern2|pattern3)."""
+    """Selected Conversation Map HTML pattern (pattern1|pattern2|pattern3)."""
     return normalize_graph_pattern(
         load_user_settings(user_id).get("graph_pattern", DEFAULT_GRAPH_PATTERN)
     )

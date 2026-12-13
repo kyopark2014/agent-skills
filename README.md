@@ -545,9 +545,9 @@ owner 스코프와 함께 쓰려면 `andAll`로 조합합니다.
 }
 ```
 
-## Knowledge Graph
+## Conversation Map
 
-대화·코퍼스에서 엔티티·관계를 추출해 사용자별 지식 그래프를 만들고, Web UI의 Knowledge Graph 모달에서 탐색합니다. 파이프라인·용어 상세는 [graph/README.md](./graph/README.md)를 참고하세요.
+대화·코퍼스에서 엔티티·관계를 추출해 사용자별 지식 그래프를 만들고, Web UI의 Conversation Map 모달에서 탐색합니다. 파이프라인·용어 상세는 [graph/README.md](./graph/README.md)를 참고하세요.
 
 ### Graph Extraction
 

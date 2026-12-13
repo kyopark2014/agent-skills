@@ -33,7 +33,14 @@ import {
   setSidebarWidth as persistSidebarWidth,
 } from "./sidebarSettings";
 
-type DrawerKind = "skill" | "mcp" | "model" | "appearance" | "documents" | null;
+type DrawerKind =
+  | "skill"
+  | "mcp"
+  | "model"
+  | "appearance"
+  | "documents"
+  | "knowledge"
+  | null;
 
 type QueuedMessage = {
   id: string;
@@ -942,7 +949,7 @@ export default function App() {
             setKnowledgeGraphEnabled(session.knowledge_graph_enabled ?? enabled);
           } catch (err) {
             setKnowledgeGraphEnabled(!enabled);
-            uiError("knowledge graph setting failed", err);
+            uiError("conversation map setting failed", err);
             throw err;
           }
         }}

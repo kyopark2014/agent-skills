@@ -216,14 +216,14 @@ def ensure_graph_job(user_id: str, *, force: bool = False) -> dict[str, Any]:
         from application import utils
 
         if not utils.is_knowledge_graph_enabled(user_id):
-            logger.info("Knowledge Graph disabled for %s — skip ensure_graph_job", user_id)
+            logger.info("Conversation Map disabled for %s — skip ensure_graph_job", user_id)
             return {
                 "status": "disabled",
                 "error": None,
                 "enabled": False,
             }
     except Exception:
-        logger.exception("Failed to read Knowledge Graph setting for %s", user_id)
+        logger.exception("Failed to read Conversation Map setting for %s", user_id)
 
     with _lock:
         state = _get_or_create(user_id)
