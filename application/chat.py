@@ -2348,6 +2348,16 @@ def append_tool_guidance_to_prompt(
             "Bash/execute_code로 대체하지 마세요."
         )
 
+    if selected & {"last30days", "last-30-days", "last_30_days"}:
+        # Keep short: workflow lives in mylast30days (Skills over MCP).
+        extras.append(
+            "최근 30일 커뮤니티 리서치는 last30days MCP의 research 도구를 사용하세요 "
+            "(emit='compact' 권장). doctor/diagnose/preflight로 소스 상태를 점검할 수 있습니다. "
+            "상세 규칙은 "
+            'get_skill_instructions(plugin_name="base", skill_name="mylast30days")로 '
+            "로드하세요. scripts/last30days.py나 Bash로 대체하지 마세요."
+        )
+
     if selected & {"notion-remote", "notion remote", "notion_remote"}:
         extras.append(
             "Notion 작업은 notion-remote MCP 도구를 사용하세요. "

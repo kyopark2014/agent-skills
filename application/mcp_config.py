@@ -145,6 +145,37 @@ def get_korea_weather_mcp_url() -> str | None:
     return _runtime_mcp_url_from_arn(arn, r)
 
 
+def get_last30days_mcp_url() -> str | None:
+    """Streamable-HTTP URL for last30days AgentCore Runtime MCP (IAM SigV4).
+
+    Same runtime as agentic-work (agent-runtime/.../last30days).
+    """
+    configured = (
+        config.get("last30days_mcp_url")
+        or os.environ.get("last30days_mcp_url")
+        or os.environ.get("LAST30DAYS_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    arn = (
+        config.get("last30days_mcp_runtime_arn")
+        or os.environ.get("last30days_mcp_runtime_arn")
+        or os.environ.get("LAST30DAYS_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        return None
+    r = (
+        config.get("last30days_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    return _runtime_mcp_url_from_arn(arn, r)
+
+
 def get_aws_context_mcp_url() -> str:
     """AWS-hosted Context MCP endpoint (SigV4 service: context-mcp)."""
     configured = (
@@ -771,6 +802,33 @@ def load_config(mcp_type):
         return {
             "mcpServers": {
                 "korea-weather": {
+                    "type": "streamable_http",
+                    "url": mcp_url,
+                    "auth_type": "aws_sigv4",
+                    "auth_region": auth_region,
+                    "auth_service": "bedrock-agentcore",
+                }
+            }
+        }
+
+    elif mcp_type in ("last30days", "last-30-days", "last_30_days"):
+        # Remote AgentCore Runtime (agent-runtime/.../last30days).
+        mcp_url = get_last30days_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "last30days MCP skipped: last30days_mcp_url / "
+                "last30days_mcp_runtime_arn not configured."
+            )
+            return {}
+        auth_region = (
+            config.get("last30days_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
+        return {
+            "mcpServers": {
+                "last30days": {
                     "type": "streamable_http",
                     "url": mcp_url,
                     "auth_type": "aws_sigv4",

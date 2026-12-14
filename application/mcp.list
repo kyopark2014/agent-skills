@@ -24,5 +24,6 @@ use-vault
 use-context
 aws-context-mcp
 korea-weather
+last30days
 notion-remote
 excalidraw
