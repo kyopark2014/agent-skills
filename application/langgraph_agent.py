@@ -1665,8 +1665,11 @@ def get_model_context_window(
         )
     ):
         return 1_000_000
+    # AWS Bedrock Astra model cards: 1,050,000 context window.
+    if "astra" in mid and ("gpt-6" in mid or "openai" in mid):
+        return 1_050_000
     if "openai" in mid or "gpt-" in mid or (model_type or "") == "openai":
-        # Codex bundled catalog default-ish window.
+        # GPT-5.x / Sol·Terra·Luna short-context class (Bedrock pricing boundary).
         return 272_000
     if (model_type or "") in ("nova", "ergo"):
         return 300_000

@@ -112,6 +112,32 @@ def clear() -> None:
     _APP_BY_TOOL.clear()
 
 
+def bare_tool_name(tool_name: str | None) -> str | None:
+    """Strip MCP fleet/server prefixes: ``korea-weather___get_weather`` → ``get_weather``."""
+    if not tool_name:
+        return None
+    name = str(tool_name).strip()
+    if not name:
+        return None
+    for sep in ("___", "__"):
+        if sep in name:
+            return name.split(sep, 1)[-1] or name
+    # Single ``_`` only when the left side is a known MCP server key
+    # (tool names like ``get_short_term_forecast`` must stay intact).
+    known = {normalize_server(s) for s in (*HOST_FETCHED_SERVERS, *_ALLOWED_TOOLS)}
+    known.update(_ALLOWED_TOOLS)
+    known.update(HOST_FETCHED_SERVERS)
+    for server in known:
+        prefix = f"{server}_"
+        if name.startswith(prefix) and len(name) > len(prefix):
+            return name[len(prefix) :]
+    if "_" in name:
+        left, right = name.split("_", 1)
+        if normalize_server(left) in known and right:
+            return right
+    return name
+
+
 def register_tool_app(
     tool_name: str,
     *,
@@ -123,28 +149,45 @@ def register_tool_app(
 ) -> None:
     if not tool_name or not resource_uri:
         return
-    if not html and (mcp_server or "") not in HOST_FETCHED_SERVERS:
+    server = normalize_server(mcp_server) if mcp_server else None
+    if not html and (server or "") not in HOST_FETCHED_SERVERS:
         return
-    _APP_BY_TOOL[tool_name] = {
+    bare = bare_tool_name(tool_name) or tool_name
+    descriptor = {
         "resourceUri": resource_uri,
         "html": html,
-        "mcpServer": mcp_server,
+        "mcpServer": server or mcp_server,
         "csp": csp or {},
         "mimeType": mime_type or "text/html;profile=mcp-app",
-        "tool": tool_name,
+        # Iframe call-tool allowlists use the unprefixed MCP tool name.
+        "tool": bare,
     }
+    aliases = {tool_name, bare}
+    if server:
+        aliases.add(f"{server}___{bare}")
+        aliases.add(f"{server}_{bare}")
+    for key in aliases:
+        if key:
+            _APP_BY_TOOL[key] = descriptor
     logger.info(
-        "Registered MCP App UI for tool=%s uri=%s html_len=%s",
-        tool_name,
+        "Registered MCP App UI for tool=%s uri=%s html_len=%s aliases=%s",
+        bare,
         resource_uri,
         len(html or ""),
+        sorted(aliases),
     )
 
 
 def get_tool_app(tool_name: str | None) -> dict[str, Any] | None:
     if not tool_name:
         return None
-    return _APP_BY_TOOL.get(tool_name)
+    hit = _APP_BY_TOOL.get(tool_name)
+    if hit:
+        return hit
+    bare = bare_tool_name(tool_name)
+    if bare and bare != tool_name:
+        return _APP_BY_TOOL.get(bare)
+    return None
 
 
 # use-vault MCP App viewer switches on structuredContent.kind.
