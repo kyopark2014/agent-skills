@@ -91,8 +91,8 @@ export function ToolCallCard({ event }: Props) {
   }
   if (event.type === "tool_result") {
     const hasApp = Boolean(
-      event.mcpApp?.html ||
-        (event.mcpApp?.resourceUri && event.mcpApp?.mcpServer),
+      event.mcpApp &&
+        (event.mcpApp.html || (event.mcpApp.resourceUri && event.mcpApp.mcpServer)),
     );
     return (
       <div className="tool-card-stack">

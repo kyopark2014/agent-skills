@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { McpAppPayload } from "../types";
 import {
   buildAppCsp,
@@ -6,8 +6,14 @@ import {
   currentTheme,
   fetchMcpAppResource,
   injectCspMeta,
+  type AppCspMeta,
   type AppResource,
 } from "../mcpAppHost";
+import {
+  VAULT_MUTATED_EVENT,
+  type VaultMutatedDetail,
+} from "../vaultRefresh";
+import { MCP_APP_DISMISS_FULLSCREEN_EVENT } from "../mcpAppDisplay";
 
 interface Props {
   app: McpAppPayload;
@@ -26,11 +32,18 @@ type DisplayMode = "inline" | "fullscreen";
 
 const PROTOCOL_VERSION = "2026-01-26";
 const INLINE_MAX_HEIGHT = 720;
+/** Placeholder while the app boots / before the first size-changed. */
+const INLINE_FALLBACK_HEIGHT = 160;
+/**
+ * After size-changed, treat near-zero heights as intentionally blank (e.g. vault
+ * empty list/search). Host must collapse — falling back to 160px leaves a gap.
+ */
+const EMPTY_INLINE_HEIGHT = 16;
 const HOST_MODES: DisplayMode[] = ["inline", "fullscreen"];
 
 /**
  * Embed the initial tool result in the document so the app can render even when
- * the host↔iframe postMessage handshake fails (common with sandboxed srcdoc).
+ * the host↔iframe postMessage handshake fails.
  */
 function buildSrcDoc(
   html: string,
@@ -58,6 +71,7 @@ function buildSrcDoc(
       }));
     } catch (err) {}
   }
+  // Run after the app script has registered applyResult / message listener.
   setTimeout(deliver, 0);
   setTimeout(deliver, 50);
 })();</script>`;
@@ -75,12 +89,14 @@ function fullscreenInsets() {
     top: main?.top ?? 0,
     left: main?.left ?? 0,
     right: main ? Math.max(0, window.innerWidth - main.right) : 0,
+    // Leave the composer visible so the user can keep talking to the app via Claude.
     bottom: composer ? Math.max(0, window.innerHeight - composer.top) : 0,
   };
 }
 
 export function McpAppFrame({ app }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [resource, setResource] = useState<AppResource | null>(() =>
     app.html
@@ -88,7 +104,7 @@ export function McpAppFrame({ app }: Props) {
           html: app.html,
           mimeType: app.mimeType,
           meta: {
-            csp: (app.csp as AppResource["meta"]["csp"]) ?? undefined,
+            csp: (app.csp as AppCspMeta | undefined) ?? undefined,
             prefersBorder: app.prefersBorder,
           },
         }
@@ -97,12 +113,17 @@ export function McpAppFrame({ app }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mode, setMode] = useState<DisplayMode>("inline");
   const [height, setHeight] = useState(0);
+  /** True once the app has reported at least one ui/notifications/size-changed. */
+  const [hasSize, setHasSize] = useState(false);
   const [booted, setBooted] = useState(false);
   const [status, setStatus] = useState("");
   const [fsRect, setFsRect] = useState(fullscreenInsets);
   const [canExpand, setCanExpand] = useState(true);
   const [theme, setTheme] = useState(currentTheme);
 
+  // Latest props for the long-lived message listener: the listener must not be torn down (which
+  // would forget that the iframe already finished its handshake) when a parent re-render hands
+  // us a new `app` object — the iframe itself is not reloaded in that case.
   const appRef = useRef(app);
   appRef.current = app;
 
@@ -111,19 +132,9 @@ export function McpAppFrame({ app }: Props) {
   const modeRef = useRef<DisplayMode>("inline");
   modeRef.current = mode;
 
+  // ---- resource: legacy payloads inline the HTML; new ones are read once by the host.
   useEffect(() => {
-    if (app.html) {
-      setResource({
-        html: app.html,
-        mimeType: app.mimeType,
-        meta: {
-          csp: (app.csp as AppResource["meta"]["csp"]) ?? undefined,
-          prefersBorder: app.prefersBorder,
-        },
-      });
-      setLoadError(null);
-      return;
-    }
+    if (app.html) return;
     if (!app.mcpServer || !app.resourceUri) {
       setLoadError("MCP App 리소스를 알 수 없습니다.");
       return;
@@ -136,7 +147,7 @@ export function McpAppFrame({ app }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [app.html, app.mcpServer, app.resourceUri, app.csp, app.mimeType, app.prefersBorder]);
+  }, [app.html, app.mcpServer, app.resourceUri]);
 
   const srcDoc = useMemo(() => {
     if (!resource) return undefined;
@@ -146,6 +157,7 @@ export function McpAppFrame({ app }: Props) {
 
   const prefersBorder = resource?.meta?.prefersBorder === true;
 
+  // ---- host → app messaging
   const post = useCallback((message: Record<string, unknown>) => {
     iframeRef.current?.contentWindow?.postMessage({ jsonrpc: "2.0", ...message }, "*");
   }, []);
@@ -178,6 +190,7 @@ export function McpAppFrame({ app }: Props) {
       modeRef.current = next;
       setMode(next);
       if (next === "fullscreen") setFsRect(fullscreenInsets());
+      // The layout changes on the next frame; report the new size after it settles.
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           if (!initializedRef.current) return;
@@ -191,6 +204,7 @@ export function McpAppFrame({ app }: Props) {
     [containerDimensions, post],
   );
 
+  // Theme toggles → push new tokens (updates carry only the fields that changed).
   useEffect(() => {
     const obs = new MutationObserver(() => {
       setTheme(currentTheme());
@@ -204,6 +218,47 @@ export function McpAppFrame({ app }: Props) {
     return () => obs.disconnect();
   }, [post]);
 
+  // After vault_write/append/… finishes in chat, ask open vault viewers to reload.
+  useEffect(() => {
+    const isVault =
+      app.mcpServer === "use-vault" ||
+      (typeof app.tool === "string" && app.tool.startsWith("vault_"));
+    if (!isVault) return;
+
+    let timer: number | null = null;
+    const onMutated = (ev: Event) => {
+      const detail = (ev as CustomEvent<VaultMutatedDetail>).detail || {};
+      if (timer !== null) window.clearTimeout(timer);
+      // Coalesce rapid write bursts (append then write, etc.).
+      timer = window.setTimeout(() => {
+        if (!initializedRef.current) return;
+        post({
+          method: "ui/notifications/vault-refresh",
+          params: {
+            tool: detail.tool,
+            path: detail.path,
+          },
+        });
+      }, 250);
+    };
+
+    window.addEventListener(VAULT_MUTATED_EVENT, onMutated);
+    return () => {
+      window.removeEventListener(VAULT_MUTATED_EVENT, onMutated);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [app.mcpServer, app.tool, post]);
+
+  // Sidebar / task navigation asks every open MCP App to leave fullscreen.
+  useEffect(() => {
+    const onDismiss = () => changeMode("inline");
+    window.addEventListener(MCP_APP_DISMISS_FULLSCREEN_EVENT, onDismiss);
+    return () => window.removeEventListener(MCP_APP_DISMISS_FULLSCREEN_EVENT, onDismiss);
+  }, [changeMode]);
+
+  // Fullscreen: follow the chat column, close with Esc. Key events inside the (opaque-origin)
+  // iframe never reach this page, so focus the host-side close button on entry; once the user
+  // clicks into the app, the visible 닫기 button is the way out.
   useEffect(() => {
     if (mode !== "fullscreen") return;
     closeRef.current?.focus();
@@ -211,6 +266,7 @@ export function McpAppFrame({ app }: Props) {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && changeMode("inline");
     window.addEventListener("resize", relayout);
     window.addEventListener("keydown", onKey);
+    // Composer can grow (activity strip / queue); keep the iframe above it.
     const composer = document.querySelector(".chat-input-area");
     const ro =
       composer && typeof ResizeObserver !== "undefined"
@@ -225,6 +281,7 @@ export function McpAppFrame({ app }: Props) {
     };
   }, [mode, changeMode]);
 
+  // Report size changes of the container (drag-resize, window resize).
   useEffect(() => {
     const el = iframeRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -246,11 +303,15 @@ export function McpAppFrame({ app }: Props) {
     setStatus("");
   }, [app.toolResult, post]);
 
-  useEffect(() => {
+  // ---- app → host messaging
+  // useLayoutEffect: attach before the srcdoc iframe finishes its first script turn,
+  // otherwise ui/initialize can be posted and lost (empty weather UI until Refresh).
+  useLayoutEffect(() => {
     if (!srcDoc) return;
     initializedRef.current = false;
     setBooted(false);
     setHeight(0);
+    setHasSize(false);
 
     function reply(id: string | number | undefined, result: unknown) {
       if (id === undefined) return;
@@ -276,6 +337,8 @@ export function McpAppFrame({ app }: Props) {
         return;
       }
       try {
+        // Don't show a host-level "도구 호출 중…" banner — the app already has
+        // its own skeleton/loading UI (e.g. vault focus ↔ explorer switches).
         setStatus("");
         const res = await fetch("/api/mcp-apps/call-tool", {
           method: "POST",
@@ -298,6 +361,8 @@ export function McpAppFrame({ app }: Props) {
     function onMessage(event: MessageEvent) {
       const iframe = iframeRef.current;
       if (!iframe) return;
+      // Sandboxed srcdoc frames (opaque origin) can report a null source; reject only
+      // when we can positively identify a different window.
       if (event.source != null && event.source !== iframe.contentWindow) return;
       const data = event.data as JsonRpcMessage;
       if (!data || data.jsonrpc !== "2.0") return;
@@ -306,6 +371,7 @@ export function McpAppFrame({ app }: Props) {
         case "ui/initialize": {
           const modes = (data.params?.appCapabilities as { availableDisplayModes?: string[] } | undefined)
             ?.availableDisplayModes;
+          // No list means the app supports both modes.
           setCanExpand(!modes || modes.includes("fullscreen"));
           reply(data.id, {
             protocolVersion: PROTOCOL_VERSION,
@@ -317,6 +383,7 @@ export function McpAppFrame({ app }: Props) {
         }
         case "ui/notifications/initialized": {
           initializedRef.current = true;
+          // Same order as the MCP Apps lifecycle: tool-input, then tool-result.
           const toolInput = appRef.current.toolInput;
           if (toolInput) {
             post({ method: "ui/notifications/tool-input", params: { arguments: toolInput } });
@@ -331,8 +398,17 @@ export function McpAppFrame({ app }: Props) {
         case "ui/notifications/size-changed": {
           setBooted(true);
           const next = Number(data.params?.height);
-          if (modeRef.current === "inline" && Number.isFinite(next) && next > 0) {
-            setHeight(Math.min(Math.ceil(next) + 2, INLINE_MAX_HEIGHT * 1.25));
+          // Accept 0: empty inline apps (vault list []) must collapse, not keep the
+          // 160px fallback. Previously `next > 0` ignored blank reports.
+          if (modeRef.current === "inline" && Number.isFinite(next) && next >= 0) {
+            setHasSize(true);
+            const rounded = Math.max(0, Math.ceil(next));
+            setHeight(
+              Math.min(
+                rounded > 0 ? rounded + 2 : 0,
+                INLINE_MAX_HEIGHT * 1.25,
+              ),
+            );
           }
           return;
         }
@@ -352,12 +428,14 @@ export function McpAppFrame({ app }: Props) {
             changeMode(wanted);
             reply(data.id, { mode: wanted });
           } else {
+            // Unknown value: same as the SDK, an invalid-params error.
             replyError(data.id, `Invalid display mode: ${String(wanted)}`);
           }
           return;
         }
         case "ui/update-model-context":
         case "ui/message":
+          // Accepted but not forwarded to the model in this host.
           reply(data.id, {});
           return;
         case "ping":
@@ -374,6 +452,7 @@ export function McpAppFrame({ app }: Props) {
     }
 
     window.addEventListener("message", onMessage);
+    // If an app never reports a size, do not leave the skeleton up forever.
     const t = window.setTimeout(() => setBooted(true), 8000);
     return () => {
       window.removeEventListener("message", onMessage);
@@ -382,14 +461,30 @@ export function McpAppFrame({ app }: Props) {
   }, [srcDoc, hostContext, changeMode, post]);
 
   const isFullscreen = mode === "fullscreen";
+  // Blank vault list/search still reported a host iframe (160px fallback + ⤢).
+  // Collapse visually but keep the iframe mounted so vault-refresh can revive it.
+  const isEmptyInline =
+    !isFullscreen && hasSize && height <= EMPTY_INLINE_HEIGHT;
+
   const frameStyle = isFullscreen
     ? { top: fsRect.top, left: fsRect.left, right: fsRect.right, bottom: fsRect.bottom }
     : undefined;
-  const iframeHeight = isFullscreen ? "100%" : height > 0 ? height : 160;
+  const iframeHeight = isFullscreen
+    ? "100%"
+    : isEmptyInline
+      ? 0
+      : height > 0
+        ? height
+        : INLINE_FALLBACK_HEIGHT;
 
   return (
-    <div className={`mcp-app-slot${isFullscreen ? " is-fullscreen" : ""}`}>
+    <div
+      className={`mcp-app-slot${isFullscreen ? " is-fullscreen" : ""}${isEmptyInline ? " is-empty" : ""}`}
+      aria-hidden={isEmptyInline || undefined}
+      style={isEmptyInline ? { height: 0, margin: 0, overflow: "hidden" } : undefined}
+    >
       <div
+        ref={frameRef}
         className={`mcp-app-frame${prefersBorder ? " has-border" : ""}${isFullscreen ? " is-fullscreen" : ""}`}
         style={frameStyle}
         role={isFullscreen ? "dialog" : undefined}
@@ -402,7 +497,7 @@ export function McpAppFrame({ app }: Props) {
               닫기
             </button>
           </div>
-        ) : canExpand && booted && !loadError ? (
+        ) : canExpand && booted && !loadError && !isEmptyInline ? (
           <div className="mcp-app-bar">
             <button
               type="button"
@@ -425,7 +520,9 @@ export function McpAppFrame({ app }: Props) {
             ref={iframeRef}
             className="mcp-app-iframe"
             title={app.resourceUri || "MCP App"}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+            // No allow-same-origin: the app runs in an opaque origin and cannot reach this
+            // page's cookies or /api with the user's session.
+            sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
             srcDoc={srcDoc}
             style={{ height: iframeHeight, colorScheme: theme }}
           />

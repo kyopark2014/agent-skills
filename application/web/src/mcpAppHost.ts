@@ -201,22 +201,23 @@ export function injectCspMeta(html: string, policy: string): string {
 
 // ---------------------------------------------------------------------- resources
 
-const resourceCache = new Map<string, Promise<AppResource>>();
+const resourceCache = new Map<string, { at: number; pending: Promise<AppResource> }>();
+const RESOURCE_CACHE_TTL_MS = 15_000;
 
-/** Read a `ui://` resource through the host (cached per server+uri for this page). */
+/** Read a `ui://` resource through the host (short TTL so MCP UI redeploys show up). */
 export function fetchMcpAppResource(server: string, uri: string): Promise<AppResource> {
   const key = `${server}\n${uri}`;
-  let pending = resourceCache.get(key);
-  if (!pending) {
-    pending = (async () => {
-      const qs = new URLSearchParams({ server, uri });
-      const res = await fetch(`/api/mcp-apps/resource?${qs}`, { credentials: "include" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
-      return data as AppResource;
-    })();
-    resourceCache.set(key, pending);
-    pending.catch(() => resourceCache.delete(key)); // do not cache failures
-  }
+  const hit = resourceCache.get(key);
+  if (hit && Date.now() - hit.at < RESOURCE_CACHE_TTL_MS) return hit.pending;
+
+  const pending = (async () => {
+    const qs = new URLSearchParams({ server, uri });
+    const res = await fetch(`/api/mcp-apps/resource?${qs}`, { credentials: "include" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+    return data as AppResource;
+  })();
+  resourceCache.set(key, { at: Date.now(), pending });
+  pending.catch(() => resourceCache.delete(key)); // do not cache failures
   return pending;
 }

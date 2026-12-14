@@ -1077,14 +1077,32 @@ select {
 .tool-card-stack {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  /* margin-top instead of gap so a collapsed .mcp-app-slot.is-empty adds no space. */
+  gap: 0;
   width: 100%;
   min-width: 0;
+}
+
+.tool-card-stack > * + * {
+  margin-top: 8px;
+}
+
+.tool-card-stack > .mcp-app-slot.is-empty,
+.tool-card-stack > .mcp-app-slot.is-empty + * {
+  margin-top: 0;
 }
 
 .mcp-app-slot {
   width: 100%;
   min-width: 0;
+}
+
+/* Empty inline apps (vault list/search []) collapse to zero; keep iframe alive for refresh. */
+.mcp-app-slot.is-empty {
+  height: 0;
+  margin: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .mcp-app-frame {

@@ -206,17 +206,25 @@ def get_use_context_mcp_url() -> str | None:
         try:
             with open(candidate, encoding="utf-8") as f:
                 data = json.load(f)
-            url = (data.get("use_context_mcp_url") or data.get("mcp_url") or "").strip()
+            # use-context was renamed to aws-context; accept both key families.
+            url = (
+                data.get("use_context_mcp_url")
+                or data.get("aws_context_mcp_url")
+                or data.get("mcp_url")
+                or ""
+            ).strip()
             if url:
                 return url
             arn = (
                 data.get("use_context_mcp_runtime_arn")
+                or data.get("aws_context_mcp_runtime_arn")
                 or data.get("agent_runtime_arn")
                 or ""
             ).strip()
             if arn:
                 r = (
                     data.get("use_context_mcp_region")
+                    or data.get("aws_context_mcp_region")
                     or data.get("region")
                     or region
                     or "us-west-2"

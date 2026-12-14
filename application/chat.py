@@ -2876,11 +2876,6 @@ async def _run_langgraph_agent_impl(
 
             tool_result_text = mcp_apps_host.normalize_tool_result_text(toolResult)
             artifact = getattr(message, "artifact", None)
-            structured = (
-                artifact.get("structured_content")
-                if isinstance(artifact, dict)
-                else None
-            )
             app_tool_input = None
             raw_input = tool_input_list.get(toolUseId) if toolUseId else None
             if isinstance(raw_input, str) and raw_input.strip():
@@ -2890,6 +2885,9 @@ async def _run_langgraph_agent_impl(
                         app_tool_input = parsed
                 except Exception:
                     app_tool_input = None
+            structured = mcp_apps_host.extract_structured_content(
+                artifact, tool_result_text, tool_name, app_tool_input
+            )
             mcp_app = mcp_apps_host.build_app_payload(
                 tool_name, tool_result_text, structured, app_tool_input
             )
