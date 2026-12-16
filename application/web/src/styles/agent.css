@@ -1022,24 +1022,57 @@ select {
   overflow-x: auto;
 }
 
+/* GFM tables: ob-note look, but wrap in-bubble (no horizontal scroll). */
+.message-bubble .md-table-wrap {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  margin: 0.75em 0;
+}
+
 .message-bubble table {
   width: 100%;
   max-width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  margin: 0.75em 0;
-  font-size: 13px;
+  border-spacing: 0;
+  margin: 0;
+  font-size: 0.95em;
 }
 
 .message-bubble th,
 .message-bubble td {
   border: 1px solid var(--border);
-  padding: 6px 10px;
+  padding: 6px 13px;
   text-align: left;
   vertical-align: top;
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.message-bubble th {
+  font-weight: 600;
+  text-align: center;
+  background: var(--bg-tertiary);
+}
+
+.message-bubble tbody tr:nth-child(even) td {
+  background: var(--bg-secondary);
+}
+
+[data-theme="light"] .message-bubble th,
+[data-theme="light"] .message-bubble td {
+  border-color: #d1d9e0;
+}
+
+[data-theme="light"] .message-bubble th {
+  background: #f6f8fa;
+}
+
+[data-theme="light"] .message-bubble tbody tr:nth-child(even) td {
+  background: #f6f8fa;
 }
 
 .message-bubble img {

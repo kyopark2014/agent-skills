@@ -71,8 +71,7 @@
         "ecs_service": "service-for-agentic-work",
         "target_group": "TG-for-agentic-work",
         "ecr_repository_uri": "262976740991.dkr.ecr.us-west-2.amazonaws.com/ecr-for-agentic-work",
-        "s3_bucket": "storage-for-agentic-work-262976740991-us-west-2",
-        "note": "같은 ECS 클러스터(cluster-for-agentic-work)에 service-for-ob-docs 도 존재하니 점검/배포 시 서비스명을 혼동하지 않도록 주의"
+        "s3_bucket": "storage-for-agentic-work-262976740991-us-west-2"
       },
       "deploy": {
         "command": "python installer.py",
