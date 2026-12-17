@@ -2251,6 +2251,9 @@ def append_tool_guidance_to_prompt(
     selected_skills = {str(name).lower() for name in (skill_list or []) if name}
     extras: list[str] = []
 
+    if "diagram-style" in selected_skills:
+        extras.append(skill.DIAGRAM_STYLE_GUIDANCE)
+
     if "memory" in selected:
         extras.append(skill.MEMORY_RECALL_GUIDANCE)
 

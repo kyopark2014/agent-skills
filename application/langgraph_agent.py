@@ -1104,7 +1104,11 @@ def upload_file_to_s3(filepath: str) -> str:
             )
         lines.append(
             "For .md/.json/.csv prefer the View URL in the reply "
-            "(in-app viewer). Use Download for direct file save."
+            "(in-app viewer). "
+            "For images shown in chat (.png/.jpg/.gif/.webp), embed the "
+            "Download URL in markdown: ![alt](Download URL). "
+            "Do not put the View URL or a local artifacts/ path in an image. "
+            "Use Download for direct file save as well."
         )
         return "\n".join(lines)
     except Exception as e:

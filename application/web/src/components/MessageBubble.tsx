@@ -1,7 +1,16 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  Children,
+  isValidElement,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Message, ToolEvent } from "../types";
+import { MermaidBlock } from "./MermaidBlock";
 import { ToolTimeline } from "./ToolTimeline";
 
 interface Props {
@@ -18,6 +27,7 @@ interface ContextMenuState {
   y: number;
   markdown: string;
   selectedText: string;
+  diagramSvg: SVGSVGElement | null;
 }
 
 function normalizeText(value: string): string {
@@ -81,6 +91,49 @@ function resolveArtifactViewerHref(href: string | undefined): string | undefined
     return href;
   }
 }
+
+
+const ARTIFACT_IMAGE_EXT = String.raw`png|jpe?g|gif|webp`;
+
+/**
+ * CloudFront View URLs (`/{user}/artifacts/file.png`) and local `artifacts/file.png`
+ * are not loadable in chat <img>. Rewrite them to the session-authenticated media API.
+ * Presigned S3 GET links are left as-is.
+ */
+function resolveArtifactImageSrc(src: string | undefined): string | undefined {
+  if (!src) return src;
+  try {
+    const url = new URL(src, window.location.origin);
+    if (
+      url.searchParams.has("X-Amz-Algorithm") ||
+      url.searchParams.has("X-Amz-Signature")
+    ) {
+      return src;
+    }
+    const path = decodeURIComponent(url.pathname || "");
+    const userArtifact = new RegExp(
+      `^/[^/]+/artifacts/(.+\\.(?:${ARTIFACT_IMAGE_EXT}))$`,
+      "i",
+    );
+    const flatArtifact = new RegExp(
+      `^/artifacts/(.+\\.(?:${ARTIFACT_IMAGE_EXT}))$`,
+      "i",
+    );
+    const match = path.match(userArtifact) || path.match(flatArtifact);
+    if (!match) return src;
+    const rest = match[1];
+    if (!rest || rest.includes("..")) return src;
+    const encoded = rest
+      .split("/")
+      .filter(Boolean)
+      .map((part) => encodeURIComponent(part))
+      .join("/");
+    return `/api/artifacts/media/${encoded}`;
+  } catch {
+    return src;
+  }
+}
+
 
 /** Map an attachment ref to a browser-openable URL (new tab), if possible. */
 function resolveAttachmentOpenUrl(ref: string): string | null {
@@ -218,11 +271,37 @@ function MarkdownText({ content }: { content: string }) {
             </a>
           );
         },
+        img: ({ src, alt }) => {
+          const openSrc = resolveArtifactImageSrc(src);
+          return <img src={openSrc} alt={alt ?? ""} />;
+        },
         table: ({ children, ...props }) => (
           <div className="md-table-wrap">
             <table {...props}>{children}</table>
           </div>
         ),
+        // Avoid <pre><div class="mermaid-block"> — unwrap when Mermaid owns the fence.
+        pre: ({ children }) => {
+          const nodes = Children.toArray(children);
+          const block = nodes.find(
+            (node) => isValidElement(node) && node.type === MermaidBlock,
+          );
+          if (block) return block;
+          return <pre>{children}</pre>;
+        },
+        code: ({ className, children, ...props }) => {
+          const match = /language-(\w+)/.exec(className || "");
+          const text = String(children).replace(/\n$/, "");
+          // Fenced ```mermaid blocks only (not inline `code`).
+          if (match?.[1] === "mermaid") {
+            return <MermaidBlock code={text} />;
+          }
+          return (
+            <code className={className} {...props}>
+              {children}
+            </code>
+          );
+        },
       }}
     >
       {content}
@@ -246,6 +325,113 @@ async function copyTextToClipboard(text: string): Promise<void> {
   textarea.select();
   document.execCommand("copy");
   document.body.removeChild(textarea);
+}
+
+const SVG_COPY_STYLE_PROPS = [
+  "fill",
+  "stroke",
+  "stroke-width",
+  "stroke-dasharray",
+  "stroke-opacity",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "fill-opacity",
+  "opacity",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "color",
+  "stop-color",
+  "stop-opacity",
+  "marker-end",
+  "marker-start",
+  "marker-mid",
+  "display",
+  "visibility",
+] as const;
+
+function svgExportSize(svg: SVGSVGElement): { width: number; height: number } {
+  const vb = svg.viewBox?.baseVal;
+  if (vb && vb.width > 0 && vb.height > 0) {
+    return { width: Math.ceil(vb.width), height: Math.ceil(vb.height) };
+  }
+  const box = svg.getBoundingClientRect();
+  return {
+    width: Math.max(1, Math.ceil(box.width || svg.clientWidth || 1)),
+    height: Math.max(1, Math.ceil(box.height || svg.clientHeight || 1)),
+  };
+}
+
+/** Clone SVG with page CSS baked in — bare SVG as <img> drops CSS variables. */
+function cloneSvgForExport(svg: SVGSVGElement): SVGSVGElement {
+  const clone = svg.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+
+  const { width, height } = svgExportSize(svg);
+  clone.setAttribute("width", String(width));
+  clone.setAttribute("height", String(height));
+  if (!clone.getAttribute("viewBox")) {
+    clone.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  }
+
+  const srcNodes = [svg, ...Array.from(svg.querySelectorAll("*"))];
+  const dstNodes = [clone, ...Array.from(clone.querySelectorAll("*"))];
+  for (let i = 0; i < srcNodes.length; i += 1) {
+    const src = srcNodes[i];
+    const dst = dstNodes[i];
+    if (!(src instanceof Element) || !(dst instanceof Element)) continue;
+    const cs = getComputedStyle(src);
+    for (const prop of SVG_COPY_STYLE_PROPS) {
+      const value = cs.getPropertyValue(prop).trim();
+      if (!value || value === "none" || value === "normal") continue;
+      (dst as SVGElement).style.setProperty(prop, value);
+    }
+  }
+
+  const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  bg.setAttribute("x", "0");
+  bg.setAttribute("y", "0");
+  bg.setAttribute("width", "100%");
+  bg.setAttribute("height", "100%");
+  bg.setAttribute("fill", "#ffffff");
+  clone.insertBefore(bg, clone.firstChild);
+  return clone;
+}
+
+/** Rasterize a Mermaid SVG and put a PNG on the clipboard. */
+async function copySvgAsPng(svg: SVGSVGElement): Promise<void> {
+  if (!navigator.clipboard?.write) {
+    throw new Error("Clipboard image write is not available");
+  }
+  const { width, height } = svgExportSize(svg);
+  const clone = cloneSvgForExport(svg);
+  const xml = new XMLSerializer().serializeToString(clone);
+  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+  const image = new Image();
+  image.decoding = "sync";
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () => reject(new Error("Failed to load SVG for copy"));
+    image.src = dataUrl;
+  });
+
+  const scale = Math.min(3, Math.max(2, window.devicePixelRatio || 2));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("canvas");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.drawImage(image, 0, 0, width, height);
+
+  const png = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("png"))), "image/png");
+  });
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
 
 const COPY_ICON = (
@@ -328,6 +514,17 @@ function MarkdownContextMenu({
     onClose();
   }
 
+  function handleCopyImage() {
+    const svg = menu.diagramSvg;
+    if (!svg) return;
+    void copySvgAsPng(svg)
+      .catch((err) => {
+        console.error("Copy image failed", err);
+        window.alert("이미지 복사에 실패했습니다. 브라우저가 클립보드 이미지 쓰기를 지원하는지 확인해 주세요.");
+      })
+      .finally(onClose);
+  }
+
   return (
     <div
       ref={menuRef}
@@ -335,6 +532,12 @@ function MarkdownContextMenu({
       role="menu"
       style={{ left: menu.x, top: menu.y }}
     >
+      {menu.diagramSvg ? (
+        <button type="button" role="menuitem" onClick={handleCopyImage}>
+          {COPY_ICON}
+          Copy image
+        </button>
+      ) : null}
       {hasSelection ? (
         <button type="button" role="menuitem" onClick={() => handleCopy(menu.selectedText)}>
           {COPY_ICON}
@@ -364,11 +567,13 @@ function MarkdownBubble({ content }: { content: string }) {
     const selectedText = bubbleRef.current
       ? getSelectedTextInElement(bubbleRef.current)
       : "";
+    const diagram = target?.closest(".mermaid-block")?.querySelector("svg");
     setMenu({
       x: e.clientX,
       y: e.clientY,
       markdown: content,
       selectedText,
+      diagramSvg: diagram instanceof SVGSVGElement ? diagram : null,
     });
   }
 

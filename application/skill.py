@@ -401,11 +401,25 @@ SKILL_SYSTEM_PROMPT = (
     "3. skill 지침에 따라 execute_code, write_file 등의 도구를 사용하여 작업을 수행한다\n"
     "이미지는 read_file로 읽지 않는다. view_image 도구는 없다. 픽셀이 필요하면 그 스킬의 Vision 스크립트를 실행한다. 이미지를 보려고 upload_file_to_s3를 호출하지 않는다.\n"
     "4. 결과 파일이 있으면 upload_file_to_s3로 업로드하여 URL을 제공한다 "
-    "(S3 키는 {user_id}/artifacts/... ; .md/.json/.csv는 View URL, 직접 저장은 Download URL)\n"
+    "(S3 키는 {user_id}/artifacts/... ; .md/.json/.csv는 View URL. "
+    "채팅에 보이는 이미지(.png/.jpg/.gif/.webp)는 "
+    "upload_file_to_s3가 돌려준 Download(presigned https) URL을 "
+    "![설명](url)에 넣는다. "
+    "View URL과 로컬 artifacts/ 경로는 <img>에서 깨지므로 쓰지 않는다.)\n"
     "5. 최종 결과를 사용자에게 전달한다\n\n"
 )
 
 # Injected only when MCP "memory" is selected (see chat.append_tool_guidance_to_prompt).
+# Injected when skill "diagram-style" is selected (see chat.append_tool_guidance_to_prompt).
+# Rules and examples live in skills/diagram-style/SKILL.md.
+DIAGRAM_STYLE_GUIDANCE = (
+    "## Diagram style\n"
+    "구조·계층·흐름·파이프라인·시퀀스를 그릴 때는 diagram-style을 사용하세요. "
+    'get_skill_instructions(plugin_name="base", skill_name="diagram-style")로 로드하세요. '
+    "ASCII 박스 대신 ```mermaid 를 씁니다. "
+    "AWS 아이콘 구성도는 architecture-drawer, 발표는 myslide.\n"
+)
+
 MEMORY_RECALL_GUIDANCE = (
     "## Memory\n"
     "답변 전에 MCP 도구 recall_memory(action=\"retrieve\", query=<사용자 질문>)를 "
