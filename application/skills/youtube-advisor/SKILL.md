@@ -1,7 +1,7 @@
 ---
 name: youtube-advisor
 description: >
-  YouTube 링크의 자막(script)을 가져와 내용을 요약·설명·분석하고, 영상에 나오는 새로운 용어나 중요한
+  YouTube 링크의 자막(script)을 가져와 Markdown 스크립트(한국어 영상=한국어, 영·한 자막=둘 다, 영어만=영어+한국어 번역)로 만들고 내용을 요약·설명·분석하며, 영상에 나오는 새로운 용어나 중요한
   최근 뉴스는 웹 검색으로 보충 설명하는 skill입니다. 사용자가 youtube.com / youtu.be 링크를 주면서
   "요약해줘", "설명해줘", "무슨 내용이야", "분석해줘", "핵심만 정리", "스크립트 뽑아줘", "자막", "이 영상 어때?" 등을
   요청하거나, 링크만 붙여넣고 내용을 물을 때 사용하세요. AWS 클라우드 IP에서 YouTube 차단을 피하도록
@@ -10,7 +10,7 @@ description: >
 
 # youtube-advisor
 
-YouTube 영상의 자막을 가져와 **요약 → 용어·뉴스 보충 검색 → 설명**까지 수행합니다.
+YouTube 영상의 자막을 가져와 **스크립트 Markdown 생성 → 요약 → 용어·뉴스 보충 검색 → 설명**까지 수행합니다. 스크립트는 채팅에 쏟아내지 않고 Markdown 파일로 만들어 viewer로 보여줍니다.
 
 ## 스크립트 위치
 
@@ -19,33 +19,43 @@ YouTube 영상의 자막을 가져와 **요약 → 용어·뉴스 보충 검색 
 
 ## 워크플로
 
-### 1. 자막 가져오기
+### 1. 스크립트 Markdown 만들기 (기본 동작)
 
 ```bash
-python skills/youtube-advisor/scripts/get_transcript.py "<URL>" --lang ko,en
+python skills/youtube-advisor/scripts/get_transcript.py "<URL>" --md "{ARTIFACTS_DIR}/<video_id>.md"
 ```
 
-- 결과는 JSON입니다: `title`, `channel`, `language`, `auto_generated`, `duration_sec`, `route`, `transcript`(`[m:ss]` 타임스탬프 포함).
-- 긴 영상은 `-o /tmp/<id>.json`으로 저장하고 필요한 구간만 읽습니다. 출력이 너무 크면 `--max-chars`를 쓰세요.
-- 자막 언어가 `--lang`과 다르면(예: 영어 영상) 사용자 언어(한국어)로 설명합니다.
-- `ok: false`면 아래 "오류 처리"를 따르고, 자막을 지어내지 마세요.
+`ARTIFACTS_DIR`은 시스템 프롬프트에 나온 절대 경로입니다. 스크립트가 영상의 **실제 자막 트랙**을 보고 형식을 자동으로 고릅니다(30초 단위 블록, 시간은 영상의 해당 지점 링크).
 
-### 시간대별 영/한 대역 (사용자가 "영어/한국어 스크립트 같이", "시간대별로 보여줘" 등을 요청할 때)
+| 영상의 자막 | 결과 Markdown |
+| --- | --- |
+| 한국어만 (또는 한국어 우선) | **한국어만** |
+| 영어 + 한국어 | **영어와 한국어 둘 다** (시간대별 정렬) |
+| 영어만 (또는 그 외 언어) | **원문 + 한국어 번역** (아래 번역 절차) |
+
+결과 JSON의 `mode`(`ko`/`both`/`translate`), `transcript`(요약용 전문, `[m:ss]` 포함), `title`, `channel`, `duration_sec`, `route`를 읽어 다음 단계에서 씁니다. `ok: false`면 "오류 처리"를 따르고 자막을 지어내지 마세요.
+
+**`mode`가 `translate`일 때 (영어만 있는 영상)** — `pending_translation: true`와 `blocks_file`이 나옵니다. 한국어는 당신이 번역합니다(YouTube 자동 번역은 클라우드 IP에서 막혀서 쓰지 않습니다).
 
 ```bash
-python skills/youtube-advisor/scripts/get_transcript.py "<URL>" --bilingual
+# 1) 40블록씩 읽는다
+python skills/youtube-advisor/scripts/get_transcript.py --show "<blocks_file>" --range 0-39
+# 2) 번역한 한국어 문자열 리스트를 JSON으로 저장 (블록 순서·개수 그대로): {ARTIFACTS_DIR}/ko1.json  → ["…", "…"]
+#    다음 구간(40-79 …)도 같은 방식으로 ko2.json, ko3.json …
+# 3) 모두 합쳐 렌더링
+python skills/youtube-advisor/scripts/get_transcript.py --render "<blocks_file>" \
+    --translations {ARTIFACTS_DIR}/ko1.json {ARTIFACTS_DIR}/ko2.json --md "{ARTIFACTS_DIR}/<video_id>.md"
 ```
 
-- `[m:ss]` 마다 `EN:` / `KO:` 두 줄로 정렬된 `bilingual` 텍스트와 `en`, `ko`(트랙 정보), `needs_translation`을 돌려줍니다.
-- **실제 자막 트랙이 있는 언어는 원문 그대로** 쓰고, 없는 언어는 `(translate)`로 비워 둡니다. 비어 있는 쪽을 **당신이 직접 번역**해 채워서 표로 보여주세요(예: `needs_translation: "ko"`면 KO 칸 번역). 번역한 칸은 "번역: Claude"라고 표시하고 원문 자막과 구분합니다.
-- YouTube의 자동 번역 API는 클라우드 IP에서 먼저 차단되므로 사용하지 않습니다.
-- 표시 형식 예시:
+번역 원칙: 의미를 살린 자연스러운 한국어, 고유명사·제품명·코드는 원문 유지, 자동 자막의 명백한 오타는 문맥으로 교정, 블록 개수는 반드시 일치(다르면 오류가 납니다). 문서에 "AI 번역"이라는 안내가 자동으로 들어갑니다.
 
-| 시간 | English | 한국어 |
-| --- | --- | --- |
-| 0:01 | All right, so here we are... | 자, 우리는 지금 코끼리 앞에 있어요 |
+### 1-1. Markdown viewer로 보기 (사용자가 선택)
 
-- 자막이 너무 길면 `-o /tmp/<id>.json`으로 저장(`rows[].start/en/ko`)하고 사용자가 요청한 구간만 보여줍니다. 전체를 보여줄 때는 한 번에 쏟아내지 말고 구간(예: 5분 단위)으로 나눠 이어서 제공합니다.
+Markdown을 만든 뒤 **바로 열지 말고** 사용자에게 선택지를 줍니다: "스크립트를 Markdown viewer로 열어볼까요?" (이미 "스크립트 보여줘/열어줘"라고 했다면 묻지 않고 바로 엽니다.)
+
+- 열기로 하면 `upload_file_to_s3`로 `{ARTIFACTS_DIR}/<video_id>.md`를 올리고(키: `{user_id}/artifacts/...`), 돌려받은 **View URL**을 링크로 제공합니다(.md는 View URL이 viewer로 열립니다).
+- 채팅에는 스크립트 전문을 붙이지 않고, 요약과 링크만 보여줍니다. 사용자가 일부 구간을 요청하면 그 구간만 인용합니다.
+- 업로드 도구가 없으면 로컬 경로를 알려주고 그 사실을 밝힙니다.
 
 ### 2. 내용 파악
 
@@ -68,11 +78,12 @@ python skills/youtube-advisor/scripts/get_transcript.py "<URL>" --bilingual
 
 ### 4. 답변 형식
 
-사용자가 특별히 요청하지 않으면 다음 구조로 한국어로 답합니다.
+사용자가 특별히 요청하지 않으면 다음 구조로 한국어로 답합니다. 요약 근거는 1단계 JSON의 `transcript`입니다.
 
 ```
 ## <영상 제목> — <채널>
 (길이, 자막 언어/자동생성 여부)
+스크립트: [Markdown viewer로 보기](View URL)   ← 1-1에서 올린 경우
 
 ### 한 줄 요약
 ### 핵심 내용        ← 흐름 순서, [m:ss] 타임스탬프
@@ -82,7 +93,7 @@ python skills/youtube-advisor/scripts/get_transcript.py "<URL>" --bilingual
 ```
 
 사용자가 "짧게", "3줄로", "이 부분만" 등을 요청하면 그에 맞춰 줄이고 위 구조를 강요하지 않습니다.
-후속 질문에는 이미 가져온 자막을 재사용합니다(다시 가져오지 않음).
+후속 질문에는 이미 가져온 자막과 만든 Markdown을 재사용합니다(다시 가져오지 않음).
 
 ## AWS 환경 설정 (차단 회피)
 
