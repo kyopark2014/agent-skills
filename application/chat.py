@@ -1487,6 +1487,18 @@ def build_human_message_with_files(prompt: str, files: list | None = None) -> Hu
                         ),
                     }
                 )
+            else:
+                content_blocks.append(
+                    {
+                        "type": "text",
+                        "text": (
+                            f"첨부 이미지: {loaded_name}\n"
+                            f"이미지 경로: {file_ref}\n"
+                            "이미지 생성 도구(generate_image, generate_image_from_image)에 "
+                            "이 경로를 image_path로 넘기세요. 경로를 다시 묻지 마세요."
+                        ),
+                    }
+                )
             logger.info(f"attached image for multimodal message: {loaded_name} path={file_ref}")
         except Exception as e:
             logger.error(f"Failed to load image {file_ref}: {e}")
