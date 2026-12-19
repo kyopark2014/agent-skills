@@ -49,6 +49,7 @@ pandas
 matplotlib==3.10.0
 plotly_express==0.4.1
 tavily-python
+youtube-transcript-api>=1.2.4
 beautifulsoup4==4.12.3
 opensearch-py
 wikipedia
