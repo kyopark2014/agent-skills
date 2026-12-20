@@ -326,6 +326,31 @@ def _workspace_mount_object_key(full_path: str) -> str | None:
     return rel
 
 
+def _assert_key_owned_by_current_user(key: str) -> None:
+    """Reject an upload whose key user segment is not the payload user_id.
+
+    Keys are ``{user}/artifacts/...`` or ``artifacts|images|docs/{user}/...``.
+    The runtime role can write every user's prefix, so the check lives here:
+    a path under another user's directory (or no active user) must not publish.
+    """
+    import unicodedata
+
+    user = _current_user_segment()
+    if not user:
+        raise PermissionError("Upload rejected: no active user_id for this session.")
+    parts = [p for p in (key or "").split("/") if p]
+    if len(parts) >= 3 and parts[1] == "artifacts":
+        owner = parts[0]
+    elif len(parts) >= 2 and parts[0] in ("artifacts", "images", "docs"):
+        owner = parts[1]
+    else:
+        owner = None
+    if owner is None or unicodedata.normalize("NFC", owner) != unicodedata.normalize("NFC", user):
+        raise PermissionError(
+            "Upload rejected: S3 key does not belong to the current user."
+        )
+
+
 def _upload_file_to_project_s3(filepath: str, full_path: str | None = None) -> str:
     """Upload a local file to the project S3 bucket; return the object key.
 
@@ -350,6 +375,7 @@ def _upload_file_to_project_s3(filepath: str, full_path: str | None = None) -> s
             "Upload rejected: S3 key must be images/, docs/, artifacts/, "
             f"or {{user}}/artifacts/ (got {key!r})"
         )
+    _assert_key_owned_by_current_user(key)
 
     content_type = utils.get_contents_type(key)
     if content_type == "no info":
