@@ -48,11 +48,8 @@ interface Props {
   /** Prefill the composer once, for a task started from an existing upload. */
   draft?: { taskId: string; text: string } | null;
   onDraftApplied?: () => void;
-  onRagUploadComplete?: (message: string) => void;
 }
 
-const RAG_ACCEPT =
-  ".pdf,.txt,.md,.csv,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.html,.htm,.json,.py,.js";
 const LOAD_ACCEPT =
   ".pdf,.txt,.md,.markdown,.csv,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.html,.htm,.json,.py,.js,.ts,.tsx,.jsx,.yml,.yaml,.xml,.rst,.dxf,.dwg,.png,.jpg,.jpeg,.webp,.gif";
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif";
@@ -81,7 +78,6 @@ export function ChatInput({
   taskId = null,
   draft = null,
   onDraftApplied,
-  onRagUploadComplete,
 }: Props) {
   const [value, setValue] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -94,7 +90,6 @@ export function ChatInput({
   const menuPortalRef = useRef<HTMLDivElement>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
   const inputWrapRef = useRef<HTMLFormElement>(null);
-  const ragInputRef = useRef<HTMLInputElement>(null);
   const loadInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -119,7 +114,6 @@ export function ChatInput({
     isUploading,
     clearUploadError,
     uploadImageFiles,
-    uploadRagFile,
     loadWorkspaceFiles,
     removeAttachment,
     removeLoadedFile,
@@ -276,12 +270,6 @@ export function ChatInput({
     loadInputRef.current?.click();
   }
 
-  function openRagUpload() {
-    setMenuOpen(false);
-    clearUploadError();
-    ragInputRef.current?.click();
-  }
-
   async function onImageSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []).filter(isImageFile);
     e.target.value = "";
@@ -293,13 +281,6 @@ export function ChatInput({
     e.target.value = "";
     if (files.length === 0) return;
     await loadWorkspaceFiles(files);
-  }
-
-  async function onRagFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    await uploadRagFile(file, onRagUploadComplete);
   }
 
   const inputDisabled = disabled || uploading;
@@ -393,35 +374,6 @@ export function ChatInput({
                 <span className="chat-add-menu-label">Load files</span>
                 <span className="chat-add-menu-desc">
                   .session_storage에 올리고 절대 경로로 전달
-                </span>
-              </span>
-            </button>
-            <button
-              type="button"
-              className="chat-add-menu-item"
-              role="menuitem"
-              onClick={openRagUpload}
-            >
-              <span className="chat-add-menu-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 16 16">
-                  <path
-                    d="M4 2.5h5.5L12 5v8.5a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5Z"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                  />
-                  <path
-                    d="M9.5 2.5V5H12"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                  />
-                </svg>
-              </span>
-              <span className="chat-add-menu-text">
-                <span className="chat-add-menu-label">Upload to RAG</span>
-                <span className="chat-add-menu-desc">
-                  S3에 업로드하고 Knowledge Base 동기화
                 </span>
               </span>
             </button>
@@ -557,15 +509,6 @@ export function ChatInput({
           accept={LOAD_ACCEPT}
           multiple
           onChange={onLoadFilesSelected}
-          tabIndex={-1}
-          aria-hidden="true"
-        />
-        <input
-          ref={ragInputRef}
-          type="file"
-          className="chat-file-input"
-          accept={RAG_ACCEPT}
-          onChange={onRagFileSelected}
           tabIndex={-1}
           aria-hidden="true"
         />

@@ -299,9 +299,7 @@ def get_context_acl_user() -> str:
     
 def load_config(mcp_type):
     # Display-name aliases (aligned with agentic-work mcp.list)
-    if mcp_type == "knowledge base":
-        mcp_type = "kb-retriever"
-    elif mcp_type == "aws documentation":
+    if mcp_type == "aws documentation":
         mcp_type = "aws_documentation"
     elif mcp_type == "trade info":
         mcp_type = "trade_info"
@@ -334,20 +332,6 @@ def load_config(mcp_type):
                     "args": [
                         f"{workingDir}/mcp_server_use_aws.py"
                     ]
-                }
-            }
-        }
-
-    elif mcp_type == "kb-retriever":
-        return {
-            "mcpServers": {
-                "kb_retriever": {
-                    "command": "python",
-                    "args": [f"{workingDir}/mcp_server_retrieve.py"],
-                    "env": {
-                        "PYTHONPATH": workingDir,
-                        # AGENTCORE_USER_ID is injected at runtime in chat.create_agent()
-                    },
                 }
             }
         }

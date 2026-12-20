@@ -16,7 +16,6 @@ import {
   buildDisplayPrompt,
   buildOptimisticUserMessage,
   buildPendingAssistantMessage,
-  buildRagUploadNotice,
   shouldAppendAssistantMessage,
   stabilizeMessageKeys,
 } from "./services/messageService";
@@ -766,14 +765,6 @@ export default function App() {
     }
   }
 
-  async function handleRagUploadComplete(message: string) {
-    if (!activeTaskId) return;
-    setMessages((prev) => [
-      ...prev,
-      buildRagUploadNotice(activeTaskId, message),
-    ]);
-  }
-
   async function dispatchSend(
     taskId: string,
     prompt: string,
@@ -1040,7 +1031,6 @@ export default function App() {
                 taskId={activeTaskId}
                 draft={chatDraft}
                 onDraftApplied={() => setChatDraft(null)}
-                onRagUploadComplete={handleRagUploadComplete}
               />
             }
           />

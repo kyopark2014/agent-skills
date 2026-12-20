@@ -110,7 +110,6 @@ flowchart TB
 | Chat (SSE) | `api/routes_chat.py` → `chat.run_agent` | Task별 스트리밍 대화 |
 | Agent | `langgraph_agent` + MCP/Skills | ReAct 루프, checkpoint |
 | 이미지 | `build_human_message_with_files` | 멀티모달 HumanMessage로 이미지 전달 |
-| RAG 업로드 | `api/routes_rag.py` | 사용자별 S3 업로드 + metadata + Knowledge Base sync ([RAG](#rag)) |
 | Memory | Sidebar Memory 토글 + MCP `memory` | AgentCore Memory 저장/조회 |
 
 ## Web UI
@@ -133,7 +132,6 @@ flowchart TB
 | CRUD | `/api/tasks` | Task 생성·수정·삭제 |
 | POST | `/api/tasks/{id}/chat` | SSE 채팅 스트림 |
 | POST | `/api/files/upload` | 이미지 S3 업로드 |
-| POST | `/api/rag/upload` | RAG 문서 업로드·동기화 |
 | GET | `/api/health` | 헬스체크 |
 
 ### UI에서 설정하는 항목
@@ -401,15 +399,11 @@ Web UI에서:
 
 ## RAG
 
-Knowledge Base RAG는 **업로드(Web UI / application)** 와 **검색(MCP `kb-retriever` / `kb_retriever`)** 으로 나뉩니다.
+문서 업로드와 Managed KB 동기화는 Settings의 Documents에서 합니다.
 
 | 역할 | 경로 | 설명 |
 |------|------|------|
-| 업로드 API | [routes_rag.py](./application/api/routes_rag.py) | `/api/rag/upload` — 세션 `user_id`로 업로드 |
-| 업로드 오케스트레이션 | [rag_service.py](./application/services/rag_service.py) | S3 적재 + sidecar metadata + KB sync |
 | S3 유틸 | [utils.py](./application/utils.py) | `docs/{projectName}/{user_id}/{file_name}` 키로 업로드 |
-| 검색 MCP | [mcp_server_retrieve.py](./application/mcp_server_retrieve.py), [mcp_retrieve.py](./application/mcp_retrieve.py) | Bedrock `Retrieve` + metadata filter |
-| MCP 등록 | [mcp_config.py](./application/mcp_config.py) (`kb-retriever` → `kb_retriever`) | `AGENTCORE_USER_ID`는 `chat.create_agent()`에서 주입 |
 
 관련 AWS 문서:
 
@@ -488,62 +482,6 @@ Bedrock Knowledge Base는 문서와 **같은 경로**에 `{원본파일명}.meta
 
 <img width="916" height="781" alt="image" src="https://github.com/user-attachments/assets/3b6c3909-12b4-4856-a86e-376c88d2f273" />
 
-
-### 현재 적용된 검색 필터
-
-`mcp_retrieve.retrieve()`는 MCP 프로세스 env의 `AGENTCORE_USER_ID`를 읽고, 없으면 검색을 거부합니다.  
-`chat.create_agent()`가 `memory`와 같이 `kb_retriever`에도 `AGENTCORE_USER_ID`를 주입합니다.
-
-현재 기본 필터는 **본인 문서만**:
-
-```json
-{
-  "listContains": {
-    "key": "owner",
-    "value": "user@example.com"
-  }
-}
-```
-
-### 향후 옵션: 비기밀(또는 metadata 없는) 문서
-
-`is_confidential`이 `false`이거나 metadata가 없어 속성이 없는 문서까지 검색하려면 `equals false`가 아니라 `notEquals true`를 사용합니다.
-
-```json
-{
-  "notEquals": {
-    "key": "is_confidential",
-    "value": true
-  }
-}
-```
-
-의미:
-
-- `is_confidential == false` → 포함
-- `is_confidential` 속성 없음 (구버전/수동 업로드) → 포함
-- `is_confidential == true` → 제외
-
-owner 스코프와 함께 쓰려면 `andAll`로 조합합니다.
-
-```json
-{
-  "andAll": [
-    {
-      "listContains": {
-        "key": "owner",
-        "value": "user@example.com"
-      }
-    },
-    {
-      "notEquals": {
-        "key": "is_confidential",
-        "value": true
-      }
-    }
-  ]
-}
-```
 
 ## Conversation Map
 

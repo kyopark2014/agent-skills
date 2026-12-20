@@ -12,18 +12,6 @@ function fileWithNfcName(file: File): File {
 }
 
 
-export interface RagUploadResult {
-  ok: boolean;
-  file_name: string;
-  s3_key: string;
-  url?: string | null;
-  message: string;
-  sync?: {
-    ingestion_job_id?: string;
-    status?: string;
-  };
-}
-
 export interface FileUploadResult {
   ok: boolean;
   file_name: string;
@@ -530,33 +518,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  uploadToRag: async (file: File): Promise<RagUploadResult> => {
-    uiLog("rag:upload start", { name: file.name, size: file.size });
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetch("/api/rag/upload", {
-      method: "POST",
-      credentials: "include",
-      body: form,
-    });
-    if (!res.ok) {
-      const text = await res.text();
-      uiError("rag:upload failed", { status: res.status, body: text });
-      let message = text || res.statusText;
-      try {
-        const parsed = JSON.parse(text) as { detail?: string };
-        if (typeof parsed.detail === "string" && parsed.detail) {
-          message = parsed.detail;
-        }
-      } catch {
-        // keep raw text
-      }
-      throw new Error(message);
-    }
-    const data = (await res.json()) as RagUploadResult;
-    uiLog("rag:upload complete", data);
-    return data;
-  },
   uploadFile: async (file: File): Promise<FileUploadResult> => {
     uiLog("file:upload start", { name: file.name, size: file.size, type: file.type });
     const form = new FormData();

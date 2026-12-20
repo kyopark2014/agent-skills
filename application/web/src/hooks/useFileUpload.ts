@@ -243,27 +243,6 @@ export function useFileUpload({ disabled = false, taskId = null }: UseFileUpload
     [disabled, uploadImageFile],
   );
 
-  const uploadRagFile = useCallback(
-    async (file: File, onComplete?: (message: string) => void) => {
-      if (disabled || getUploadSession(sessionKeyRef.current).uploading) return;
-      updateUploadSession(sessionKeyRef.current, (prev) => ({
-        ...prev,
-        uploading: true,
-        uploadError: null,
-      }));
-      try {
-        const result = await fileUploadService.uploadToRag(file);
-        onComplete?.(result.message);
-      } catch (err) {
-        console.error("Document upload failed", err);
-        updateUploadSession(sessionKeyRef.current, (prev) => ({ ...prev, uploadError: "파일 업로드에 실패했습니다. 다시 시도해 주세요." }));
-      } finally {
-        updateUploadSession(sessionKeyRef.current, (prev) => ({ ...prev, uploading: false }));
-      }
-    },
-    [disabled],
-  );
-
   const loadWorkspaceFiles = useCallback(
     async (files: File[]) => {
       if (files.length === 0 || disabled || getUploadSession(sessionKeyRef.current).uploading) return;
@@ -433,7 +412,6 @@ export function useFileUpload({ disabled = false, taskId = null }: UseFileUpload
     isUploading: () => getUploadSession(sessionKeyRef.current).uploading,
     clearUploadError,
     uploadImageFiles,
-    uploadRagFile,
     loadWorkspaceFiles,
     removeAttachment,
     removeLoadedFile,
