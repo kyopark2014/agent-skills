@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 from application.file_ref_guard import assert_owned_file_refs
 from application.api.routes_auth import _kick_graph_job, require_user_id
 from application import task_store
+from application import utils
 from application.task_store_persistence import flush_persist
 from application import chat
 from application import run_registry
