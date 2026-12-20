@@ -256,90 +256,6 @@ def get_aws_context_agent_context_name() -> str:
     ).strip()
 
 
-def get_use_context_mcp_url() -> str | None:
-    """Streamable-HTTP URL for agentic-work use-context AgentCore Runtime MCP."""
-    configured = (
-        config.get("use_context_mcp_url")
-        or os.environ.get("use_context_mcp_url")
-        or os.environ.get("USE_CONTEXT_MCP_URL")
-        or ""
-    ).strip()
-    if configured:
-        return configured
-
-    # Prefer sibling agentic-work aws_context_config.json when present.
-    agentic_work_cfg = os.path.normpath(
-        os.path.join(parent_dir, "..", "agentic-work", "aws_context_config.json")
-    )
-    for candidate in (
-        agentic_work_cfg,
-        os.path.join(parent_dir, "..", "agentic-work", "MCP", "use-context", "config.json"),
-    ):
-        if not os.path.isfile(candidate):
-            continue
-        try:
-            with open(candidate, encoding="utf-8") as f:
-                data = json.load(f)
-            # use-context was renamed to aws-context; accept both key families.
-            url = (
-                data.get("use_context_mcp_url")
-                or data.get("aws_context_mcp_url")
-                or data.get("mcp_url")
-                or ""
-            ).strip()
-            if url:
-                return url
-            arn = (
-                data.get("use_context_mcp_runtime_arn")
-                or data.get("aws_context_mcp_runtime_arn")
-                or data.get("agent_runtime_arn")
-                or ""
-            ).strip()
-            if arn:
-                r = (
-                    data.get("use_context_mcp_region")
-                    or data.get("aws_context_mcp_region")
-                    or data.get("region")
-                    or region
-                    or "us-west-2"
-                )
-                encoded = arn.replace(":", "%3A").replace("/", "%2F")
-                return (
-                    f"https://bedrock-agentcore.{r}.amazonaws.com/runtimes/"
-                    f"{encoded}/invocations?qualifier=DEFAULT"
-                )
-        except Exception as e:
-            logger.warning("Failed reading use-context config %s: %s", candidate, e)
-
-    arn = (
-        config.get("use_context_mcp_runtime_arn")
-        or os.environ.get("use_context_mcp_runtime_arn")
-        or ""
-    ).strip()
-    if not arn:
-        return None
-    r = (
-        config.get("use_context_mcp_region")
-        or config.get("region")
-        or region
-        or "us-west-2"
-    )
-    encoded = arn.replace(":", "%3A").replace("/", "%2F")
-    return (
-        f"https://bedrock-agentcore.{r}.amazonaws.com/runtimes/"
-        f"{encoded}/invocations?qualifier=DEFAULT"
-    )
-
-
-def get_context_acl_user() -> str:
-    """Default ACL user_id for use-context Managed KB retrieves."""
-    return (
-        config.get("context_acl_user")
-        or config.get("use_vault_actor_id")
-        or os.environ.get("context_acl_user")
-        or "kyopark2014@gmail.com"
-    ).strip()
-    
 def load_config(mcp_type):
     # Display-name aliases (aligned with agentic-work mcp.list)
     if mcp_type == "aws documentation":
@@ -687,33 +603,6 @@ def load_config(mcp_type):
         return {
             "mcpServers": {
                 "use-vault": {
-                    "type": "streamable_http",
-                    "url": mcp_url,
-                    "auth_type": "aws_sigv4",
-                    "auth_region": auth_region,
-                    "auth_service": "bedrock-agentcore",
-                }
-            }
-        }
-
-    elif mcp_type in ("use-context", "use_context", "search-context", "search_context"):
-        # agentic-work use-context AgentCore Runtime (Managed KB + Glue businfo)
-        mcp_url = get_use_context_mcp_url()
-        if not mcp_url:
-            logger.info(
-                "use-context MCP skipped: use_context_mcp_url / "
-                "use_context_mcp_runtime_arn not configured."
-            )
-            return {}
-        auth_region = (
-            config.get("use_context_mcp_region")
-            or config.get("region")
-            or region
-            or "us-west-2"
-        )
-        return {
-            "mcpServers": {
-                "use-context": {
                     "type": "streamable_http",
                     "url": mcp_url,
                     "auth_type": "aws_sigv4",

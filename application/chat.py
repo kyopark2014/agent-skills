@@ -144,7 +144,7 @@ def update(userId=None, modelName=None, debugMode=None, guardrailEnabled=None, l
         userId = None
 
     if userId is not None:
-        # Bind MCP tool identity (vault/wiki actor_id, aws-context ACL) to this session.
+        # Bind MCP tool identity (vault/wiki actor_id) to this session.
         identity_tool_interceptor.set_current_user_id(userId)
         if userId != user_id:
             user_id = userId
@@ -2359,18 +2359,6 @@ def append_tool_guidance_to_prompt(
             "vault_search/vault_read/vault_list/vault_tree/vault_graph/vault_backlinks 결과는 "
             "채팅에 MCP App UI로 표시되므로 같은 내용을 텍스트로 길게 반복하지 마세요. "
             "경로는 vault 상대경로(예: Meeting/Note.md)이며 YAML frontmatter는 넣지 마세요."
-        )
-
-    if selected & {"use-context", "use_context", "search-context", "search_context"}:
-        acl_user = mcp_config.get_context_acl_user()
-        extras.append(
-            "AWS Context(Managed KB + Glue businfo) 조회는 use-context MCP의 "
-            "context_status / context_search / context_kb_retrieve / context_traverse / "
-            "context_execute_sql / context_agentic_retrieve 도구를 사용하세요. "
-            "스키마는 context_search, 수치는 context_execute_sql(businfo_parquet), "
-            "문서 근거는 context_kb_retrieve 또는 context_agentic_retrieve를 우선하고 "
-            "추측으로 값을 만들지 마세요. "
-            f'ACL 문서 조회에는 user_id="{acl_user}" (로그인 이메일)를 반드시 전달하세요.'
         )
 
     if selected & {"aws-context-mcp", "aws_context_mcp", "aws context mcp"}:
