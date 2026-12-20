@@ -83,11 +83,13 @@ def local_auth_bypass_enabled(request: Request) -> bool:
     """Allow plain User ID login when Google is not required.
 
     True when:
-    - ALLOW_LOCAL_AUTH_BYPASS is set,
-    - request Host is loopback, or
+    - ALLOW_LOCAL_AUTH_BYPASS is set, or
     - google_client_id is not configured (agent-skills default).
+
+    The request Host header is client-controlled, so it is never consulted:
+    a forged ``Host: localhost`` must not enable the bypass.
     """
-    if _env_bypass_flag() or is_loopback_request(request):
+    if _env_bypass_flag():
         return True
     return not bool(_google_client_id())
 
