@@ -14,6 +14,7 @@ import unicode_paths
 import utils
 import bedrock_data_retention
 import langgraph_agent
+import file_ref_guard
 import identity_tool_interceptor
 from tool_interceptor import wrap_mcp_tools
 import mcp_config
@@ -1573,6 +1574,14 @@ def get_summary_of_uploaded_file(file_ref: str, prompt: str = "") -> str:
 
     Images are loaded from a local absolute path or S3 under images/{user_id}/.
     """
+    # Defence in depth: only the caller's own files are read.
+    if not file_ref_guard.is_owned_file_ref(file_ref, user_id, utils.get_user_upload_dir(user_id)):
+        logger.warning(
+            f"get_summary_of_uploaded_file: rejected foreign file ref for user={user_id!r}: "
+            f"{(file_ref or '')[:120]!r}"
+        )
+        return "접근할 수 없는 파일입니다. 본인이 업로드한 파일만 사용할 수 있습니다."
+
     file_name = _file_name_from_ref(file_ref)
     if not file_name:
         return "파일 이름을 확인할 수 없습니다."

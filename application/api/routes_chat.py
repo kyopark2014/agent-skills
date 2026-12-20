@@ -9,6 +9,7 @@ from typing import Any, Generator
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
+from application.file_ref_guard import assert_owned_file_refs
 from application.api.routes_auth import _kick_graph_job, require_user_id
 from application import task_store
 from application.task_store_persistence import flush_persist
@@ -618,6 +619,11 @@ def chat_stream(task_id: str, body: ChatRequest, request: Request):
         raise HTTPException(status_code=404, detail="Task not found")
 
     files = [url.strip() for url in (body.files or []) if url and url.strip()]
+    try:
+        assert_owned_file_refs(files, user_id, utils.get_user_upload_dir(user_id))
+    except PermissionError:
+        logger.warning("Rejected foreign files[] reference from user=%s", user_id)
+        raise HTTPException(status_code=400, detail="Invalid file reference")
     prompt = body.prompt.strip()
     if not prompt and files:
         has_local = any(_is_local_file_ref(f) for f in files)
