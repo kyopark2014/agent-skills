@@ -83,20 +83,11 @@ def _namespace_belongs_to_actor(namespace: str, actor_id: str) -> bool:
     """
     if not namespace or not actor_id:
         return False
-    if namespace == f"/users/{actor_id}/preferences":
-        return True
-    if namespace == f"/users/{actor_id}/facts":
-        return True
-    if namespace == f"/users/{actor_id}/sessions":
-        return True
-    if namespace.startswith(f"/users/{actor_id}/sessions/"):
-        return True
-    if namespace == f"/users/{actor_id}":
-        return True
-    # Allow nested paths that include this actor as a path segment
-    # e.g. /users/{actorId}/preferences|/facts|/sessions/... after formatting
-    parts = [p for p in namespace.split("/") if p]
-    return actor_id in parts
+    # Ownership is decided by the path prefix only: every namespace written by
+    # the strategies is /users/{actorId}/... . A looser "actor appears anywhere
+    # in the path" check would accept /users/<other>/sessions/<actor>.
+    prefix = f"/users/{actor_id}"
+    return namespace == prefix or namespace.startswith(prefix + "/")
 
 def get_search_namespaces(
     memory_id: str,
@@ -368,12 +359,33 @@ def recall_memory(
                     ],
                 }
             elif action == "get":
+                if not (memory_record_id or "").strip():
+                    return {
+                        "status": "error",
+                        "content": [{"text": "memory_record_id is required for get"}],
+                    }
                 response = get_memory_record(
                     memory_id=memory_id,
                     memory_record_id=memory_record_id,
                 )
                 # Extract only the relevant "memoryRecord" field from the response
                 memory_record = response.get("memoryRecord", {}) if isinstance(response, dict) else {}
+                # The role can read every actor's records, so the record id alone
+                # must not be enough: require every namespace to belong to us.
+                record_namespaces = [
+                    str(ns) for ns in (memory_record.get("namespaces") or []) if ns
+                ]
+                if not record_namespaces or not all(
+                    _namespace_belongs_to_actor(ns, actor_id) for ns in record_namespaces
+                ):
+                    logger.warning(
+                        f"recall_memory get denied: record {memory_record_id} "
+                        f"not owned by actor {actor_id}"
+                    )
+                    return {
+                        "status": "error",
+                        "content": [{"text": "Memory record not found."}],
+                    }
                 return {
                     "status": "success",
                     "content": [
