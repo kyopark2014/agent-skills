@@ -12,6 +12,7 @@ interface Props {
 }
 
 export function LlmGatewayModal({
+  isAdmin,
   onSaved,
   onClose,
 }: Props) {
@@ -61,6 +62,7 @@ export function LlmGatewayModal({
   }, [busy, onClose]);
 
   async function handleConfirm() {
+    if (!isAdmin) return;
     setError(null);
     setSuccess(null);
 
@@ -113,9 +115,9 @@ export function LlmGatewayModal({
       <div className="modal llm-gateway-modal">
         <h2 id="llm-gateway-title">LLM Gateway</h2>
         <p>
-          URL을 확인하고, Key는 변경할 때만 입력하세요(비우면 기존 키 유지).
-          모델 목록 조회에 성공하면 저장합니다. 모든 태스크에서 쓰려면 Settings의
-          LLM Gateway 체크박스를 켜세요.
+          {isAdmin
+            ? "URL을 확인하고, Key는 변경할 때만 입력하세요(비우면 기존 키 유지). 모델 목록 조회에 성공하면 저장합니다. 모든 태스크에서 쓰려면 Settings의 LLM Gateway 체크박스를 켜세요."
+            : "LLM Gateway URL과 Key는 관리자만 변경할 수 있습니다."}
         </p>
 
         {loading ? (
@@ -133,12 +135,14 @@ export function LlmGatewayModal({
               <input
                 type="text"
                 value={url}
-                disabled={busy}
+                disabled={busy || !isAdmin}
+                readOnly={!isAdmin}
                 autoComplete="off"
                 placeholder="https://gateway.example.com"
                 onChange={(e) => setUrl(e.target.value)}
               />
             </label>
+            {isAdmin && (
             <label className="llm-gateway-field">
               <span>
                 Key
@@ -155,6 +159,7 @@ export function LlmGatewayModal({
                 onChange={(e) => setKey(e.target.value)}
               />
             </label>
+            )}
             <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
           </form>
         )}
@@ -173,16 +178,18 @@ export function LlmGatewayModal({
             disabled={busy}
             onClick={onClose}
           >
-            취소
+            {isAdmin ? "취소" : "닫기"}
           </button>
-          <button
-            type="button"
-            className="send-btn"
-            disabled={busy || loading}
-            onClick={handleConfirm}
-          >
-            {busy ? "확인 중…" : "확인"}
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className="send-btn"
+              disabled={busy || loading}
+              onClick={handleConfirm}
+            >
+              {busy ? "확인 중…" : "확인"}
+            </button>
+          )}
         </div>
       </div>
     </div>,
