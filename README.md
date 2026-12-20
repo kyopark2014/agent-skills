@@ -230,6 +230,7 @@ Builtin tools 예: `execute_code`, `write_file`, `read_file`, `bash`, `upload_fi
 - [web_fetch](https://github.com/kyopark2014/mcp/blob/main/mcp-web-fetch.md) — URL → markdown
 - [Notion](https://github.com/kyopark2014/mcp/blob/main/mcp-notion.md) / Slack / memory 등
 - Skill: korea-weather (기상청 동네예보)
+- Skill: youtube-advisor (YouTube 자막·스크립트 뷰어)
 
 Gateway 기반 웹검색은 [websearch.md](./websearch.md)를 참조하세요.
 

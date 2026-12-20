@@ -21,7 +21,7 @@ AGENTCORE_GATEWAY_REGION = "us-west-2"
 AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 AGENTCORE_WEBSEARCH_TARGET_NAME = "websearch"
 vector_index_name = project_name
-cloudfront_comment = "CloudFront-for-rag-project"
+cloudfront_comment = f"CloudFront-for-{project_name}"
 oai_comment = f"OAI for {vector_index_name}"
 
 sts_client = boto3.client("sts", region_name=region)
@@ -46,7 +46,7 @@ agentcore_control_client = boto3.client(
     region_name=AGENTCORE_GATEWAY_REGION,
 )
 
-bucket_name = f"storage-for-rag-project-{account_id}-{region}"
+bucket_name = f"storage-for-agent-skills-{account_id}-{region}"
 
 # Shared LLM Gateway fallback key (Secrets Manager; mirrored from config.json).
 LLM_GATEWAY_KEY_SECRET_NAME = f"{project_name}/llm-gateway-key"

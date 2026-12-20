@@ -32,12 +32,12 @@ boto3를 사용하여 AWS 인프라 리소스를 생성하는 Python 스크립�
 project_name = "agent-skills"          # 프로젝트 이름 (최소 3자)
 region = "us-west-2"                   # AWS 리전
 
-cloudfront_comment = "CloudFront-for-rag-project"
+cloudfront_comment = "CloudFront-for-agent-skills"
 oai_comment = f"OAI for {project_name}"
 
 # 자동 생성되는 변수
 account_id = sts_client.get_caller_identity()["Account"]
-bucket_name = f"storage-for-rag-project-{account_id}-{region}"
+bucket_name = f"storage-for-agent-skills-{account_id}-{region}"
 vector_index_name = project_name
 ```
 
@@ -46,7 +46,7 @@ vector_index_name = project_name
 ## 생성되는 리소스
 
 ### 1. S3 버킷
-- **이름**: `storage-for-rag-project-{account_id}-{region}`
+- **이름**: `storage-for-agent-skills-{account_id}-{region}`
 - **설정**:
   - CORS 활성화 (GET, POST, PUT)
   - 퍼블릭 액세스 차단
@@ -84,7 +84,7 @@ vector_index_name = project_name
 - **데이터 소스**: S3 `docs/{project_name}/` 접두사
 
 ### 6. CloudFront (S3 오리진)
-- **Comment**: `CloudFront-for-rag-project`
+- **Comment**: `CloudFront-for-agent-skills`
 - **오리진**: S3 버킷 (`docs/{project_name}/` 등 정적 컨텐츠 공유용)
 - **OAI**: S3 버킷 정책으로 CloudFront 접근 허용
 - **sharing_url**: `https://{cloudfront_domain}` → `application/config.json`에 저장
@@ -169,7 +169,7 @@ application/config.json 업데이트 (sharing_url 포함)
 Infrastructure Deployment Completed Successfully!
 ================================================================
 Summary:
-  S3 Bucket: storage-for-rag-project-{account_id}-us-west-2
+  S3 Bucket: storage-for-agent-skills-{account_id}-us-west-2
   CloudFront Domain: https://xxxxxxxxx.cloudfront.net
   OpenSearch Endpoint: https://xxxxxxxx.us-west-2.aoss.amazonaws.com
   Knowledge Base ID: XXXXXXXXXX

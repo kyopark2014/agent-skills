@@ -14,7 +14,7 @@ _APP_BY_TOOL: dict[str, dict[str, Any]] = {}
 # Servers whose ui:// resources the web host reads via GET /api/mcp-apps/resource
 # (HTML is not inlined into every tool result).
 HOST_FETCHED_SERVERS = frozenset(
-    {"korea-weather", "notion-remote", "use-vault", "excalidraw"}
+    {"korea-weather", "youtube-advisor", "notion-remote", "use-vault", "excalidraw"}
 )
 
 # Names an MCP server declares for itself, as older stored mcpApp payloads carried them.
@@ -40,6 +40,13 @@ WEATHER_IFRAME_TOOLS = frozenset(
         "get_short_term_forecast",
         "get_metropolitan_weather",
         "recall_home_location",
+    }
+)
+
+# youtube-advisor (AgentCore Runtime): transcript viewer refresh tools.
+YOUTUBE_ADVISOR_IFRAME_TOOLS = frozenset(
+    {
+        "get_transcript",
     }
 )
 
@@ -74,6 +81,7 @@ _REMOTE_OAUTH_MCPS: dict[str, tuple[str, frozenset[str]]] = {
 _IAM_MCPS: dict[str, frozenset[str]] = {
     "use-vault": VAULT_IFRAME_TOOLS,
     "korea-weather": WEATHER_IFRAME_TOOLS,
+    "youtube-advisor": YOUTUBE_ADVISOR_IFRAME_TOOLS,
 }
 _PUBLIC_HTTP_MCPS: dict[str, tuple[str, frozenset[str]]] = {
     "excalidraw": (EXCALIDRAW_MCP_URL, EXCALIDRAW_IFRAME_TOOLS),
@@ -108,8 +116,13 @@ def resolve_vault_actor_id(user_id: str | None) -> str:
     return (user_id or "").strip() or "default"
 
 
+_youtube_app_emitted = False
+
+
 def clear() -> None:
+    global _youtube_app_emitted
     _APP_BY_TOOL.clear()
+    _youtube_app_emitted = False
 
 
 def bare_tool_name(tool_name: str | None) -> str | None:
@@ -308,9 +321,17 @@ def build_app_payload(
     structured_content: Any = None,
     tool_input: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    global _youtube_app_emitted
+    bare = bare_tool_name(tool_name) or (tool_name or "")
+    if bare in {"show_translation_blocks", "render_transcript"}:
+        return None
     app = get_tool_app(tool_name)
     if not app:
         return None
+    if bare == "get_transcript" or normalize_server(app.get("mcpServer")) == "youtube-advisor":
+        if _youtube_app_emitted:
+            return None
+        _youtube_app_emitted = True
     import json
 
     # Always try to produce a kind-bearing structuredContent for vault tools.
@@ -512,6 +533,26 @@ def _use_vault_endpoint() -> tuple[str, str]:
     return url, str(region)
 
 
+def _youtube_advisor_endpoint() -> tuple[str, str]:
+    """``(streamable-http URL, region)`` for the youtube-advisor AgentCore Runtime."""
+    from application import mcp_config
+
+    cfg = _merged_mcp_config()
+    region = (
+        cfg.get("youtube_advisor_mcp_region")
+        or cfg.get("region")
+        or os.environ.get("AWS_REGION")
+        or "us-west-2"
+    )
+    url = (mcp_config.get_youtube_advisor_mcp_url() or "").strip()
+    if not url:
+        raise ValueError(
+            "youtube-advisor MCP runtime was not found "
+            "(set youtube_advisor_mcp_url / youtube_advisor_mcp_runtime_arn)"
+        )
+    return url, str(region)
+
+
 def _korea_weather_endpoint() -> tuple[str, str]:
     """``(streamable-http URL, region)`` for the korea-weather AgentCore Runtime."""
     from application import mcp_config
@@ -565,6 +606,8 @@ async def remote_session(server: str, user_id: str | None):
 
         if server == "korea-weather":
             url, region = await asyncio.to_thread(_korea_weather_endpoint)
+        elif server == "youtube-advisor":
+            url, region = await asyncio.to_thread(_youtube_advisor_endpoint)
         else:
             url, region = await asyncio.to_thread(_use_vault_endpoint)
         http = create_mcp_http_client(

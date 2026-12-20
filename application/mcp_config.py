@@ -30,6 +30,21 @@ contents_dir = os.path.join(parent_dir, "contents")
 logger.info(f"workingDir: {workingDir}")
 logger.info(f"contents_dir: {contents_dir}")
 
+# AgentCore forwards this header to the last30days MCP container.
+LAST30DAYS_SCRAPECREATORS_HEADER = (
+    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Scrapecreators-Api-Key"
+)
+
+
+def last30days_mcp_headers() -> dict[str, str]:
+    """Forward host-loaded SCRAPECREATORS_API_KEY to the last30days MCP runtime."""
+    key = (os.environ.get("SCRAPECREATORS_API_KEY") or "").strip()
+    if not key:
+        logger.info("last30days MCP: SCRAPECREATORS_API_KEY is not set on host")
+        return {}
+    logger.info("last30days MCP: forwarding host SCRAPECREATORS_API_KEY")
+    return {LAST30DAYS_SCRAPECREATORS_HEADER: key}
+
 mcp_user_config = {}    
 
 def get_secret_value(secret_name):
@@ -138,6 +153,34 @@ def get_korea_weather_mcp_url() -> str | None:
         return None
     r = (
         config.get("korea_weather_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    return _runtime_mcp_url_from_arn(arn, r)
+
+
+def get_youtube_advisor_mcp_url() -> str | None:
+    """Streamable-HTTP URL for youtube-advisor AgentCore Runtime MCP (IAM SigV4)."""
+    configured = (
+        config.get("youtube_advisor_mcp_url")
+        or os.environ.get("youtube_advisor_mcp_url")
+        or os.environ.get("YOUTUBE_ADVISOR_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    arn = (
+        config.get("youtube_advisor_mcp_runtime_arn")
+        or os.environ.get("youtube_advisor_mcp_runtime_arn")
+        or os.environ.get("YOUTUBE_ADVISOR_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        return None
+    r = (
+        config.get("youtube_advisor_mcp_region")
         or config.get("region")
         or region
         or "us-west-2"
@@ -777,6 +820,32 @@ def load_config(mcp_type):
             }
         }
 
+    elif mcp_type in ("youtube-advisor", "youtube_advisor"):
+        mcp_url = get_youtube_advisor_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "youtube-advisor MCP skipped: youtube_advisor_mcp_url / "
+                "youtube_advisor_mcp_runtime_arn not configured."
+            )
+            return {}
+        auth_region = (
+            config.get("youtube_advisor_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
+        return {
+            "mcpServers": {
+                "youtube-advisor": {
+                    "type": "streamable_http",
+                    "url": mcp_url,
+                    "auth_type": "aws_sigv4",
+                    "auth_region": auth_region,
+                    "auth_service": "bedrock-agentcore",
+                }
+            }
+        }
+
     elif mcp_type in ("last30days", "last-30-days", "last_30_days"):
         # Remote AgentCore Runtime (agent-runtime/.../last30days).
         mcp_url = get_last30days_mcp_url()
@@ -800,6 +869,7 @@ def load_config(mcp_type):
                     "auth_type": "aws_sigv4",
                     "auth_region": auth_region,
                     "auth_service": "bedrock-agentcore",
+                    "headers": last30days_mcp_headers(),
                 }
             }
         }

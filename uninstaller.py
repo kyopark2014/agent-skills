@@ -21,7 +21,7 @@ region = "us-west-2"
 AGENTCORE_GATEWAY_REGION = "us-west-2"
 AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 vector_index_name = project_name
-cloudfront_comment = "CloudFront-for-rag-project"
+cloudfront_comment = f"CloudFront-for-{project_name}"
 oai_comment = f"OAI for {vector_index_name}"
 LLM_GATEWAY_KEY_SECRET_NAME = f"{project_name}/llm-gateway-key"
 
@@ -30,7 +30,7 @@ account_id = sts_client.get_caller_identity()["Account"]
 
 knowledge_base_name = project_name
 knowledge_base_role_name = f"role-knowledge-base-for-{project_name}-{region}"
-bucket_name = f"storage-for-rag-project-{account_id}-{region}"
+bucket_name = f"storage-for-agent-skills-{account_id}-{region}"
 
 s3_client = boto3.client("s3", region_name=region)
 iam_client = boto3.client("iam", region_name=region)

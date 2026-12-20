@@ -687,7 +687,7 @@ def load_config():
         response = sts.get_caller_identity()
         accountId = response["Account"]
         config['accountId'] = accountId
-        config['s3_bucket'] = f'storage-for-rag-project-{accountId}-{region}'
+        config['s3_bucket'] = f'storage-for-agent-skills-{accountId}-{region}'
         
         with open(config_path, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2)    
@@ -1014,6 +1014,85 @@ else:
         logger.info(f"Notion credential is required: {e}")
         pass
 
+def _load_scrapecreators_api_key(app_config: dict) -> str:
+    """Load ScrapeCreators API key from env, config.json, or Secrets Manager.
+
+    Host last30days MCP calls forward this value as env to the remote runtime.
+    Process env wins so local overrides work without Secrets Manager.
+    """
+    key = (os.environ.get("SCRAPECREATORS_API_KEY") or "").strip()
+    if key:
+        return key
+
+    key = (app_config.get("scrapecreators_api_key") or "").strip()
+    if key:
+        return key
+
+    try:
+        response = secretsmanager.get_secret_value(SecretId="scrapecreatorsapikey")
+        secret_data = json.loads(response.get("SecretString") or "{}")
+        key = (
+            secret_data.get("scrapecreators_api_key")
+            or secret_data.get("SCRAPECREATORS_API_KEY")
+            or ""
+        ).strip()
+        if key:
+            logger.info("scrapecreators_api_key loaded from Secrets Manager: scrapecreatorsapikey")
+            return key
+    except Exception as e:
+        logger.info(f"Could not load ScrapeCreators secret scrapecreatorsapikey: {e}")
+    return ""
+
+
+scrapecreators_key = _load_scrapecreators_api_key(config)
+if scrapecreators_key:
+    os.environ["SCRAPECREATORS_API_KEY"] = scrapecreators_key
+    if not (os.environ.get("INCLUDE_SOURCES") or "").strip():
+        os.environ["INCLUDE_SOURCES"] = (
+            "tiktok,instagram,youtube_comments,tiktok_comments,instagram_comments"
+        )
+    logger.info("scrapecreators_api_key is configured")
+else:
+    logger.info("scrapecreators_api_key is not set.")
+
+
+def _load_supadata_api_key(app_config: dict) -> str:
+    """Load Supadata API key from env, config.json, or Secrets Manager.
+
+    Host youtube-advisor local scripts and MCP calls use SUPADATA_API_KEY when
+    YouTube blocks the caller IP. Process env wins so local overrides work.
+    """
+    key = (os.environ.get("SUPADATA_API_KEY") or "").strip()
+    if key:
+        return key
+
+    key = (app_config.get("supadata_api_key") or "").strip()
+    if key:
+        return key
+
+    try:
+        response = secretsmanager.get_secret_value(SecretId="supadataapikey")
+        secret_data = json.loads(response.get("SecretString") or "{}")
+        key = (
+            secret_data.get("supadata_api_key")
+            or secret_data.get("SUPADATA_API_KEY")
+            or ""
+        ).strip()
+        if key:
+            logger.info("supadata_api_key loaded from Secrets Manager: supadataapikey")
+            return key
+    except Exception as e:
+        logger.info(f"Could not load Supadata secret supadataapikey: {e}")
+    return ""
+
+
+supadata_key = _load_supadata_api_key(config)
+if supadata_key:
+    os.environ["SUPADATA_API_KEY"] = supadata_key
+    logger.info("supadata_api_key is configured")
+else:
+    logger.info("supadata_api_key is not set.")
+
 # Telegram API key: prefer config.json, else Secrets Manager
 telegram_api_key = (config.get("telegram_api_key") or "").strip()
 if telegram_api_key:
@@ -1136,7 +1215,7 @@ def sanitize_data_source_name(name):
 knowledge_base_id = config.get('knowledge_base_id')
 data_source_id = config.get('data_source_id')
 region = config.get('region', 'us-west-2')
-s3_bucket = config.get('s3_bucket', f'storage-for-rag-project-{accountId}-{region}')
+s3_bucket = config.get('s3_bucket', f'storage-for-agent-skills-{accountId}-{region}')
 sharing_url = config.get('sharing_url', '')
 
 def update_sharing_url():
@@ -1151,7 +1230,7 @@ def update_sharing_url():
             for dist in dist_list.get('Items', []):
                 origins = dist.get('Origins', {}).get('Items', [])
                 for origin in origins:
-                    if origin['Id'] == target_origin_id:
+                    if origin['Id'] == target_origin_id and s3_bucket in origin.get('DomainName', ''):
                         domain = dist['DomainName']
                         url = f"https://{domain}"
                         logger.info(f"sharing_url found: {url}")

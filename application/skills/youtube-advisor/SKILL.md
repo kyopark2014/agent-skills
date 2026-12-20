@@ -1,7 +1,7 @@
 ---
 name: youtube-advisor
 description: >
-  YouTube 링크의 자막(script)을 가져와 Markdown 스크립트(한국어 영상=한국어, 영·한 자막=둘 다, 영어만=영어+한국어 번역)로 만들고 내용을 요약·설명·분석하며, 영상에 나오는 새로운 용어나 중요한
+  YouTube 링크의 자막(script)을 가져와 영어와 한국어 Markdown 스크립트를 항상 만들고 내용을 요약·설명·분석하며, 영상에 나오는 새로운 용어나 중요한
   최근 뉴스는 웹 검색으로 보충 설명하는 skill입니다. 사용자가 youtube.com / youtu.be 링크를 주면서
   "요약해줘", "설명해줘", "무슨 내용이야", "분석해줘", "핵심만 정리", "스크립트 뽑아줘", "자막", "이 영상 어때?" 등을
   요청하거나, 링크만 붙여넣고 내용을 물을 때 사용하세요. AWS 클라우드 IP에서 YouTube 차단을 피하도록
@@ -10,7 +10,22 @@ description: >
 
 # youtube-advisor
 
-YouTube 영상의 자막을 가져와 **스크립트 Markdown 생성 → 요약 → 용어·뉴스 보충 검색 → 설명**까지 수행합니다. 스크립트는 채팅에 쏟아내지 않고 Markdown 파일로 만들어 viewer로 보여줍니다.
+YouTube 영상의 자막을 가져와 **영어·한국어 스크립트 Markdown 생성 → 요약 → 용어·뉴스 보충 검색 → 설명**까지 수행합니다. 스크립트는 채팅에 쏟아내지 않고 Markdown 파일로 저장한 뒤 Markdown viewer로 보여줍니다.
+
+## MCP 우선
+
+`youtube-advisor` MCP가 연결되어 있으면 Bash 스크립트 대신 MCP 도구를 사용하세요.
+상세 규칙은 `get_skill_instructions(plugin_name="base", skill_name="my-youtube-advisor")`로 MCP skill을 로드합니다.
+
+| Tool | Purpose |
+| --- | --- |
+| `get_transcript` | YouTube URL 자막 조회. 영어·한국어가 모두 있으면 `markdown`을 반환. |
+| `show_translation_blocks` | `pending_translation`일 때 번역할 원문 블록 구간 조회. |
+| `render_transcript` | 빠진 언어의 번역을 적용해 영어+한국어 `markdown`을 완성. |
+
+완성된 `markdown`을 `{ARTIFACTS_DIR}/<video_id>.md`에 저장하고 `upload_file_to_s3`의 View URL로 Markdown viewer를 제공합니다. 채팅에 스크립트 전문을 붙이지 않습니다.
+
+MCP가 없을 때만 아래 로컬 스크립트 워크플로를 사용합니다.
 
 ## 스크립트 위치
 
@@ -25,35 +40,42 @@ YouTube 영상의 자막을 가져와 **스크립트 Markdown 생성 → 요약 
 python skills/youtube-advisor/scripts/get_transcript.py "<URL>" --md "{ARTIFACTS_DIR}/<video_id>.md"
 ```
 
-`ARTIFACTS_DIR`은 시스템 프롬프트에 나온 절대 경로입니다. 스크립트가 영상의 **실제 자막 트랙**을 보고 형식을 자동으로 고릅니다(30초 단위 블록, 시간은 영상의 해당 지점 링크).
+`ARTIFACTS_DIR`은 시스템 프롬프트에 나온 절대 경로입니다. 스크립트는 영상의 **실제 자막 트랙**을 보고 영어·한국어 Markdown을 만듭니다(30초 단위 블록, 시간은 영상의 해당 지점 링크).
+
+스크립트 Markdown에는 **영어와 한국어를 항상** 넣습니다. 시간대별로 `**EN**`과 `**KO**`를 함께 씁니다.
 
 | 영상의 자막 | 결과 Markdown |
 | --- | --- |
-| 한국어만 (또는 한국어 우선) | **한국어만** |
-| 영어 + 한국어 | **영어와 한국어 둘 다** (시간대별 정렬) |
-| 영어만 (또는 그 외 언어) | **원문 + 한국어 번역** (아래 번역 절차) |
+| 영어 + 한국어 | 영어와 한국어 둘 다 (시간대별 정렬) |
+| 한국어만 | 한국어 원문 + 영어 번역 |
+| 영어만 | 영어 원문 + 한국어 번역 |
+| 그 외 언어만 | 영어 번역 + 한국어 번역 |
 
-결과 JSON의 `mode`(`ko`/`both`/`translate`), `transcript`(요약용 전문, `[m:ss]` 포함), `title`, `channel`, `duration_sec`, `route`를 읽어 다음 단계에서 씁니다. `ok: false`면 "오류 처리"를 따르고 자막을 지어내지 마세요.
+결과 JSON의 `pending_translation`, `missing_langs`, `translate_to`, `transcripts.ko`·`transcripts.en`, `markdown`, `title`, `channel`, `duration_sec`, `route`를 읽습니다. `ok: false`면 "오류 처리"를 따르고 자막을 지어내지 마세요.
 
-**`mode`가 `translate`일 때 (영어만 있는 영상)** — `pending_translation: true`와 `blocks_file`이 나옵니다. 한국어는 당신이 번역합니다(YouTube 자동 번역은 클라우드 IP에서 막혀서 쓰지 않습니다).
+**`pending_translation: true`이면** 빠진 언어를 당신이 번역합니다(YouTube 자동 번역은 클라우드 IP에서 막혀서 쓰지 않습니다). `translate_to`가 `en`이면 영어, `ko`이면 한국어, `en,ko`이면 둘 다 번역합니다.
 
 ```bash
 # 1) 40블록씩 읽는다
 python skills/youtube-advisor/scripts/get_transcript.py --show "<blocks_file>" --range 0-39
-# 2) 번역한 한국어 문자열 리스트를 JSON으로 저장 (블록 순서·개수 그대로): {ARTIFACTS_DIR}/ko1.json  → ["…", "…"]
-#    다음 구간(40-79 …)도 같은 방식으로 ko2.json, ko3.json …
+# 2) 번역한 문자열 리스트를 JSON으로 저장 (블록 순서·개수 그대로): {ARTIFACTS_DIR}/tr1.json  → ["…", "…"]
+#    다음 구간(40-79 …)도 같은 방식으로 tr2.json …
+#    영어와 한국어가 모두 빠졌으면 한국어는 --translations, 영어는 --translations-en
 # 3) 모두 합쳐 렌더링
 python skills/youtube-advisor/scripts/get_transcript.py --render "<blocks_file>" \
-    --translations {ARTIFACTS_DIR}/ko1.json {ARTIFACTS_DIR}/ko2.json --md "{ARTIFACTS_DIR}/<video_id>.md"
+    --translations {ARTIFACTS_DIR}/tr1.json {ARTIFACTS_DIR}/tr2.json --md "{ARTIFACTS_DIR}/<video_id>.md"
 ```
 
-번역 원칙: 의미를 살린 자연스러운 한국어, 고유명사·제품명·코드는 원문 유지, 자동 자막의 명백한 오타는 문맥으로 교정, 블록 개수는 반드시 일치(다르면 오류가 납니다). 문서에 "AI 번역"이라는 안내가 자동으로 들어갑니다.
+번역 원칙: 의미를 살린 자연스러운 번역, 고유명사·제품명·코드는 원문 유지, 자동 자막의 명백한 오타는 문맥으로 교정, 블록 개수는 반드시 일치(다르면 오류가 납니다). 문서에 번역 안내가 자동으로 들어갑니다.
 
-### 1-1. Markdown viewer로 보기 (사용자가 선택)
+MCP를 쓰는 경우 `get_transcript` / `render_transcript` 결과의 `markdown`을 `write_file`로 `{ARTIFACTS_DIR}/<video_id>.md`에 저장합니다. `pending_translation`이면 번역을 끝낸 뒤의 `markdown`만 저장합니다.
 
-Markdown을 만든 뒤 **바로 열지 말고** 사용자에게 선택지를 줍니다: "스크립트를 Markdown viewer로 열어볼까요?" (이미 "스크립트 보여줘/열어줘"라고 했다면 묻지 않고 바로 엽니다.)
+### 1-1. Markdown viewer로 보기
 
-- 열기로 하면 `upload_file_to_s3`로 `{ARTIFACTS_DIR}/<video_id>.md`를 올리고(키: `{user_id}/artifacts/...`), 돌려받은 **View URL**을 링크로 제공합니다(.md는 View URL이 viewer로 열립니다).
+영어·한국어 스크립트 Markdown을 만든 뒤 **항상** viewer 링크를 제공합니다. 사용자에게 열지 묻지 않습니다.
+
+- `upload_file_to_s3`로 `{ARTIFACTS_DIR}/<video_id>.md`를 올리고(키: `{user_id}/artifacts/...`), 돌려받은 **View URL**을 링크로 제공합니다. `.md` View URL은 Markdown viewer로 열립니다.
+- 답변에는 `스크립트: [Markdown viewer로 보기](View URL)`를 넣습니다.
 - 채팅에는 스크립트 전문을 붙이지 않고, 요약과 링크만 보여줍니다. 사용자가 일부 구간을 요청하면 그 구간만 인용합니다.
 - 업로드 도구가 없으면 로컬 경로를 알려주고 그 사실을 밝힙니다.
 
@@ -83,7 +105,7 @@ Markdown을 만든 뒤 **바로 열지 말고** 사용자에게 선택지를 줍
 ```
 ## <영상 제목> — <채널>
 (길이, 자막 언어/자동생성 여부)
-스크립트: [Markdown viewer로 보기](View URL)   ← 1-1에서 올린 경우
+스크립트: [Markdown viewer로 보기](View URL)
 
 ### 한 줄 요약
 ### 핵심 내용        ← 흐름 순서, [m:ss] 타임스탬프
@@ -105,7 +127,7 @@ YouTube는 AWS/GCP 등 데이터센터 IP를 자주 차단합니다(`RequestBloc
 | 2 | 주거용(residential) 프록시 | `WEBSHARE_PROXY_USERNAME` + `WEBSHARE_PROXY_PASSWORD` 또는 `YT_PROXY_URL` (`http://user:pass@host:port`) | 클라우드에서 가장 안정적. **데이터센터 프록시는 같이 차단됨 — residential 사용** |
 | 3 | Supadata 호스팅 API | `SUPADATA_API_KEY` | 프록시 운영 없이 쓰는 대안(유료/무료 한도 있음) |
 
-- 비밀값은 환경변수(예: Secrets Manager → 컨테이너 env)로만 주입하고 코드·SKILL.md·로그에 쓰지 않습니다.
+- 비밀값은 환경변수 또는 Secrets Manager `supadataapikey`로만 주입합니다. 프로세스 env가 비어 있으면 이 Secret을 읽습니다. 코드·SKILL.md·로그에 키 값을 쓰지 않습니다.
 - 어떤 경로가 성공했는지 결과의 `route` 필드에 나옵니다.
 
 ## 오류 처리
