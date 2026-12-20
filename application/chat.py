@@ -14,6 +14,8 @@ import unicode_paths
 import utils
 import bedrock_data_retention
 import langgraph_agent
+import identity_tool_interceptor
+from tool_interceptor import wrap_mcp_tools
 import mcp_config
 import skill
 try:
@@ -141,6 +143,8 @@ def update(userId=None, modelName=None, debugMode=None, guardrailEnabled=None, l
         userId = None
 
     if userId is not None:
+        # Bind MCP tool identity (vault/wiki actor_id, aws-context ACL) to this session.
+        identity_tool_interceptor.set_current_user_id(userId)
         if userId != user_id:
             user_id = userId
             logger.info(f"user_id: {user_id}")
@@ -2530,7 +2534,7 @@ async def create_agent(
                     f"app-only tools hidden from the model ({server_name}): {hidden}"
                 )
                 mcp_tools = [t for t in mcp_tools if t.name not in hidden]
-            for tool in mcp_tools:
+            for tool in wrap_mcp_tools(mcp_tools):
                 logger.info(f"mcp_tool: {tool.name} (from {server_name})")
                 if tool.name not in [t.name for t in tools]:
                     tools.append(tool)
