@@ -2,17 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 
-type DocKind = "project" | "drawing";
-
 interface Props {
   onClose: () => void;
-  /** Called after a file is uploaded so the parent can open Documents Sync. */
   onFileUploaded?: () => void;
 }
 
 export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
-  const [pendingKind, setPendingKind] = useState<DocKind | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{
     current: number;
     total: number;
@@ -23,8 +19,7 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const projectInputRef = useRef<HTMLInputElement | null>(null);
-  const drawingInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,15 +54,7 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [busy, onClose]);
 
-  async function uploadDoc(file: File, kind: DocKind) {
-    if (kind === "drawing") {
-      await api.uploadDocumentsDrawingFile(file);
-    } else {
-      await api.uploadDocumentsProjectFile(file);
-    }
-  }
-
-  async function uploadDocs(files: File[], kind: DocKind) {
+  async function uploadDocs(files: File[]) {
     await api.putDocumentsConfig({
       foundation_model_parser_enabled: foundationModelParser,
       parallel_processing_enabled: parallelProcessing,
@@ -79,7 +66,8 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
         total: files.length,
         name: file.name,
       });
-      await uploadDoc(file, kind);
+      // Upload only — parent opens Documents Sync and starts extraction.
+      await api.uploadDocumentsFile(file, { parse: false });
     }
   }
 
@@ -92,13 +80,11 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
         parallel_processing_enabled: parallelProcessing,
       });
 
-      if (pendingFiles.length > 0 && pendingKind) {
-        await uploadDocs(pendingFiles, pendingKind);
+      if (pendingFiles.length > 0) {
+        await uploadDocs(pendingFiles);
         setPendingFiles([]);
-        setPendingKind(null);
         setUploadProgress(null);
-        if (projectInputRef.current) projectInputRef.current.value = "";
-        if (drawingInputRef.current) drawingInputRef.current.value = "";
+        if (fileInputRef.current) fileInputRef.current.value = "";
         onClose();
         onFileUploaded?.();
         return;
@@ -112,21 +98,17 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
     }
   }
 
-  async function handlePickFile(fileList: FileList | null, kind: DocKind) {
+  async function handlePickFile(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
-    const inputRef =
-      kind === "drawing" ? drawingInputRef : projectInputRef;
-    if (inputRef.current) inputRef.current.value = "";
+    if (fileInputRef.current) fileInputRef.current.value = "";
 
     setPendingFiles(files);
-    setPendingKind(kind);
     setError(null);
     setBusy(true);
     try {
-      await uploadDocs(files, kind);
+      await uploadDocs(files);
       setPendingFiles([]);
-      setPendingKind(null);
       setUploadProgress(null);
       onClose();
       onFileUploaded?.();
@@ -136,62 +118,6 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
       setBusy(false);
       setUploadProgress(null);
     }
-  }
-
-  function renderDocSection(kind: DocKind) {
-    const label =
-      kind === "drawing" ? "Drawing 문서 추가" : "Project 문서 추가";
-    const inputRef =
-      kind === "drawing" ? drawingInputRef : projectInputRef;
-    const sectionFiles =
-      pendingKind === kind ? pendingFiles : [];
-    const isPending = sectionFiles.length > 0;
-
-    return (
-      <div className="documents-configure-doc-section">
-        <div className="documents-configure-section-label">{label}</div>
-        <div className="documents-configure-docs">
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            className="documents-configure-file-input"
-            accept=".pdf,.md,.txt,.markdown,.rst,.docx,.pptx,.csv,.json,.html,.htm,application/pdf,text/plain,text/markdown"
-            disabled={busy}
-            onChange={(e) => {
-              void handlePickFile(e.target.files, kind);
-            }}
-          />
-          <div className="documents-configure-docs-actions">
-            <button
-              type="button"
-              className="modal-btn-secondary"
-              disabled={busy}
-              onClick={() => inputRef.current?.click()}
-            >
-              파일 선택…
-            </button>
-          </div>
-          {isPending ? (
-            <ul className="documents-configure-docs-list">
-              {sectionFiles.map((file) => (
-                <li key={`${file.name}-${file.size}-${file.lastModified}`}>
-                  <span className="documents-configure-docs-name">{file.name}</span>
-                  <span className="documents-configure-docs-meta">
-                    {(file.size / 1024).toFixed(1)} KB
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="documents-configure-docs-empty">
-              파일을 선택하면 저장 후 Sync를 수행합니다. (Ctrl/Cmd 또는 Shift로
-              여러 파일 선택 가능)
-            </p>
-          )}
-        </div>
-      </div>
-    );
   }
 
   function primaryButtonLabel(): string {
@@ -204,7 +130,7 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
 
   return createPortal(
     <div
-      className="modal-overlay"
+      className="modal-overlay documents-configure-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="documents-configure-title"
@@ -213,7 +139,7 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
       }}
     >
       <div className="modal documents-configure-modal">
-        <h2 id="documents-configure-title">Documents Configure</h2>
+        <h2 id="documents-configure-title">Documents 등록</h2>
         {loading ? (
           <p className="documents-configure-muted">불러오는 중…</p>
         ) : (
@@ -242,8 +168,53 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
               />
             </label>
 
-            {renderDocSection("project")}
-            {renderDocSection("drawing")}
+            <div className="documents-configure-doc-section">
+              <div className="documents-configure-section-label">
+                문서 추가
+              </div>
+              <div className="documents-configure-docs">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  className="documents-configure-file-input"
+                  accept=".pdf,.md,.txt,.markdown,.rst,.docx,.pptx,.csv,.json,.html,.htm,application/pdf,text/plain,text/markdown"
+                  disabled={busy}
+                  onChange={(e) => {
+                    void handlePickFile(e.target.files);
+                  }}
+                />
+                <div className="documents-configure-docs-actions">
+                  <button
+                    type="button"
+                    className="modal-btn-secondary"
+                    disabled={busy}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    파일 선택…
+                  </button>
+                </div>
+                {pendingFiles.length > 0 ? (
+                  <ul className="documents-configure-docs-list">
+                    {pendingFiles.map((file) => (
+                      <li key={`${file.name}-${file.size}-${file.lastModified}`}>
+                        <span className="documents-configure-docs-name">
+                          {file.name}
+                        </span>
+                        <span className="documents-configure-docs-meta">
+                          {(file.size / 1024).toFixed(1)} KB
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="documents-configure-docs-empty">
+                    파일을 선택하면 업로드 후 Foundation Model로 병렬 파싱합니다.
+                    (Ctrl/Cmd 또는 Shift로 여러 파일 선택 가능)
+                  </p>
+                )}
+              </div>
+            </div>
           </>
         )}
         {error ? (
@@ -262,7 +233,7 @@ export function DocumentsConfigureModal({ onClose, onFileUploaded }: Props) {
           </button>
           <button
             type="button"
-            className="modal-btn-primary"
+            className="send-btn"
             disabled={busy || loading}
             onClick={() => void handleSave()}
           >

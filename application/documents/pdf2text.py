@@ -33,16 +33,16 @@ from io import BytesIO
 from pathlib import Path
 from typing import Optional
 
-_GRAPH_DIR = Path(__file__).resolve().parent
-_REPO_ROOT = _GRAPH_DIR.parent
-_APPLICATION_DIR = _REPO_ROOT / "application"
+_DOCUMENTS_DIR = Path(__file__).resolve().parent
+_APPLICATION_DIR = _DOCUMENTS_DIR.parent
+_REPO_ROOT = _APPLICATION_DIR.parent
 
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 if str(_APPLICATION_DIR) not in sys.path:
     sys.path.insert(0, str(_APPLICATION_DIR))
-if str(_GRAPH_DIR) not in sys.path:
-    sys.path.insert(0, str(_GRAPH_DIR))
+if str(_DOCUMENTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_DOCUMENTS_DIR))
 
 logger = logging.getLogger("pdf2text")
 
@@ -74,6 +74,15 @@ _MAX_LLM_ATTEMPTS = 3
 _PAGE_RESULT_SUFFIX = ".result.md"
 _LLM_SEMAPHORE: threading.Semaphore | None = None
 _LLM_SEMAPHORE_LOCK = threading.Lock()
+_PROGRESS_HOOK = None
+_PROGRESS_HOOK_LOCK = threading.Lock()
+
+
+def set_progress_hook(hook) -> None:
+    """Optional callback for Sync UI: ``hook(**progress_fields)``."""
+    global _PROGRESS_HOOK
+    with _PROGRESS_HOOK_LOCK:
+        _PROGRESS_HOOK = hook
 
 
 def _page_workers() -> int:
@@ -155,6 +164,23 @@ def _emit_ess_progress(
         label_bits.append(detail)
     human = " · ".join(label_bits)
     print(f"[ess progress] {' '.join(parts)} | {human}", flush=True)
+    with _PROGRESS_HOOK_LOCK:
+        hook = _PROGRESS_HOOK
+    if hook is not None:
+        try:
+            hook(
+                file=file_name,
+                file_i=file_i,
+                file_n=file_n,
+                page=page,
+                page_n=page_n,
+                pct=pct,
+                aggregated=aggregated,
+                detail=detail,
+                message=human,
+            )
+        except Exception:
+            logger.debug("progress hook failed", exc_info=True)
 
 
 def _vision_max_tokens(model_id: str, model_type: str) -> int:
@@ -165,31 +191,22 @@ def _vision_max_tokens(model_id: str, model_type: str) -> int:
         return 16384
     if model_type == "openai":
         return 8192
-    if model_type == "kimi":
-        return 16384
     return 8192
 
 
 def _get_vision_chat(model_name: str | None = None):
-    """Create multimodal chat for page-image → Markdown (Foundation Model Parser).
-
-    Uses the UI-selected model when provided (or ``ESS_VISION_MODEL`` env).
-
-    OpenAI GPT models (``mantle_api=responses``) use Bedrock Mantle + ChatOpenAI,
-    matching docgraph-intelligence ``graph/lib/img2text.py``. Claude uses ChatBedrock.
-    """
+    """Create multimodal chat for page-image → Markdown (Foundation Model Parser)."""
     import boto3
     from botocore.config import Config
     from langchain_aws import ChatBedrock
-    from langchain_openai import ChatOpenAI
 
-    import bedrock_data_retention
     import info
     import utils
 
     config = utils.load_config()
     preferred = (
         (model_name or "").strip()
+        or (os.environ.get("DOCUMENTS_VISION_MODEL") or "").strip()
         or (os.environ.get("ESS_VISION_MODEL") or "").strip()
         or "Claude 5.0 Sonnet"
     )
@@ -206,43 +223,7 @@ def _get_vision_chat(model_name: str | None = None):
     model_id = profile["model_id"]
     model_type = profile["model_type"]
     bedrock_region = profile.get("bedrock_region") or config.get("region", "us-west-2")
-    mantle_api = profile.get("mantle_api", "chat")
     max_tokens = _vision_max_tokens(model_id, model_type)
-
-    # OpenAI-on-Bedrock: Mantle Responses API (same as docgraph img2text / chat.py).
-    if model_type == "openai" and mantle_api == "responses":
-
-        def bearer_token_provider() -> str:
-            return bedrock_data_retention.get_bedrock_bearer_token(bedrock_region)
-
-        print(
-            f"  [foundation model] vision model={preferred} id={model_id} "
-            f"via=mantle region={bedrock_region}",
-            flush=True,
-        )
-        return ChatOpenAI(
-            model=model_id,
-            api_key=bearer_token_provider,
-            base_url=f"https://bedrock-mantle.{bedrock_region}.api.aws/openai/v1",
-            use_responses_api=True,
-            max_tokens=max_tokens,
-        )
-
-    if model_type == "kimi":
-        def kimi_bearer_token_provider() -> str:
-            return bedrock_data_retention.get_bedrock_bearer_token(bedrock_region)
-
-        print(
-            f"  [foundation model] vision model={preferred} id={model_id} "
-            f"via=bedrock-runtime-openai region={bedrock_region}",
-            flush=True,
-        )
-        return ChatOpenAI(
-            model=model_id,
-            api_key=kimi_bearer_token_provider,
-            base_url=f"https://bedrock-runtime.{bedrock_region}.amazonaws.com/openai/v1",
-            max_tokens=max_tokens,
-        )
 
     stop_sequence = "\n\nHuman:" if model_type == "claude" else ""
     boto3_bedrock = boto3.client(
@@ -256,6 +237,17 @@ def _get_vision_chat(model_name: str | None = None):
     parameters: dict = {"max_tokens": max_tokens}
     if model_type == "claude":
         parameters["stop_sequences"] = [stop_sequence]
+        _mid = (model_id or "").lower()
+        if (
+            "fable" in _mid
+            or "claude-sonnet-5" in _mid
+            or "claude-5-sonnet" in _mid
+            or "claude-opus-5" in _mid
+            or "claude-5-opus" in _mid
+        ):
+            parameters.pop("temperature", None)
+            parameters.pop("top_k", None)
+            parameters.pop("top_p", None)
     chat_kwargs = {
         "model_id": model_id,
         "client": boto3_bedrock,

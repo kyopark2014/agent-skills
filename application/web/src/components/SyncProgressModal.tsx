@@ -16,6 +16,8 @@ interface Props {
   busy: boolean;
   message: string | null;
   progress?: SyncProgressInfo | null;
+  /** When sync finished with an error (not merely idle/empty). */
+  failed?: boolean;
   onClose: () => void;
 }
 
@@ -24,6 +26,7 @@ export function SyncProgressModal({
   busy,
   message,
   progress,
+  failed = false,
   onClose,
 }: Props) {
   useEffect(() => {
@@ -73,7 +76,11 @@ export function SyncProgressModal({
 
   const display =
     message?.trim() ||
-    (busy ? "동기화를 진행하고 있습니다…" : "동기화가 완료되었습니다.");
+    (busy
+      ? "동기화를 진행하고 있습니다…"
+      : failed
+        ? "동기화에 실패했습니다."
+        : "동기화가 완료되었습니다.");
 
   return createPortal(
     <div
@@ -104,6 +111,13 @@ export function SyncProgressModal({
         <div className="sync-progress-body">
           {busy ? (
             <div className="sync-progress-spinner" aria-hidden="true" />
+          ) : failed ? (
+            <div
+              className="sync-progress-done sync-progress-failed"
+              aria-hidden="true"
+            >
+              !
+            </div>
           ) : (
             <div className="sync-progress-done" aria-hidden="true">
               ✓
@@ -138,8 +152,8 @@ export function SyncProgressModal({
           <p className="sync-progress-message">{display}</p>
           {busy && (
             <p className="sync-progress-hint">
-              완료될 때까지 이 창을 유지하거나, 사이드바의 Syncing 표시로
-              진행 상태를 확인할 수 있습니다.
+              완료될 때까지 이 창을 유지하거나, 「백그라운드로 계속」으로 닫아도
+              동기화는 이어집니다.
             </p>
           )}
         </div>

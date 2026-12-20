@@ -6,7 +6,6 @@ import { connectMcpOAuth } from "../mcpOAuth";
 import type { Theme } from "../theme";
 import type { AppConfig, Task } from "../types";
 import { ConfigDrawer } from "./ConfigDrawer";
-import { DocumentsConfigureModal } from "./DocumentsConfigureModal";
 import { DocumentsListModal } from "./DocumentsListModal";
 import { KnowledgeGraphModal } from "./KnowledgeGraphModal";
 import { LlmGatewayModal } from "./LlmGatewayModal";
@@ -36,12 +35,10 @@ type DrawerKind =
   | "mcp"
   | "model"
   | "appearance"
-  | "documents"
   | "knowledge"
   | null;
 
 const THEME_OPTIONS = ["Light", "Dark"] as const;
-const DOCUMENTS_OPTIONS = ["Projects", "Drawings", "Configure"] as const;
 const KNOWLEDGE_ACTIONS = ["Sync", "Rebuild", "Graph"] as const;
 
 function themeToLabel(theme: Theme): string {
@@ -103,29 +100,14 @@ export function Sidebar({
   const mcpBtnRef = useRef<HTMLButtonElement>(null);
   const modelBtnRef = useRef<HTMLButtonElement>(null);
   const appearanceBtnRef = useRef<HTMLButtonElement>(null);
-  const documentsBtnRef = useRef<HTMLButtonElement>(null);
   const knowledgeBtnRef = useRef<HTMLButtonElement>(null);
   const settingsSectionRef = useRef<HTMLDivElement>(null);
   const [llmGatewayOpen, setLlmGatewayOpen] = useState(false);
   const [knowledgeGraphOpen, setKnowledgeGraphOpen] = useState(false);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
-  const [documentsConfigureOpen, setDocumentsConfigureOpen] = useState(false);
-  const [documentsListOpen, setDocumentsListOpen] = useState(false);
-  const [documentsListKind, setDocumentsListKind] = useState<"project" | "drawing">("project");
-  const [documentsSyncBusy, setDocumentsSyncBusy] = useState(false);
-  const [documentsSyncMessage, setDocumentsSyncMessage] = useState<string | null>(null);
+  const [documentsOpen, setDocumentsOpen] = useState(false);
   const [notionBusy, setNotionBusy] = useState(false);
   const [notionError, setNotionError] = useState<string | null>(null);
-  const [documentsSyncProgress, setDocumentsSyncProgress] = useState<{
-    file?: string | null;
-    file_i?: number | null;
-    file_n?: number | null;
-    page?: number | null;
-    page_n?: number | null;
-    pct?: number | null;
-    aggregated?: boolean | null;
-  } | null>(null);
-  const [documentsSyncPopupOpen, setDocumentsSyncPopupOpen] = useState(false);
   const [knowledgeSyncBusy, setKnowledgeSyncBusy] = useState(false);
   const [knowledgeSyncMessage, setKnowledgeSyncMessage] = useState<string | null>(null);
   const [knowledgeSyncPopupOpen, setKnowledgeSyncPopupOpen] = useState(false);
@@ -175,7 +157,7 @@ export function Sidebar({
       if (target.closest(".config-popover")) return;
       if (
         target.closest(
-          ".modal-overlay, .llm-gateway-modal, .knowledge-graph-modal, .documents-configure-modal, .documents-doc-list-modal, .sync-progress-modal",
+          ".modal-overlay, .llm-gateway-modal, .knowledge-graph-modal, .documents-configure-modal, .documents-doc-list-modal, .documents-configure-overlay, .sync-progress-modal",
         )
       ) {
         return;
@@ -186,96 +168,6 @@ export function Sidebar({
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [settingsExpanded, onCloseDrawer]);
-
-  async function handleDocumentsAction(choice: string) {
-    if (choice === "Configure") {
-      setDocumentsConfigureOpen(true);
-      onCloseDrawer();
-      return;
-    }
-    if (choice === "Projects") {
-      setDocumentsListKind("project");
-      setDocumentsListOpen(true);
-      onCloseDrawer();
-      return;
-    }
-    if (choice === "Drawings") {
-      setDocumentsListKind("drawing");
-      setDocumentsListOpen(true);
-      onCloseDrawer();
-      return;
-    }
-    if (choice !== "Sync") return;
-
-    setDocumentsSyncPopupOpen(true);
-    setDocumentsSyncBusy(true);
-    setDocumentsSyncMessage("Documents 동기화를 시작합니다…");
-    try {
-      const result = await api.syncDocuments(false, modelName || undefined);
-      if (result.status === "error") {
-        setDocumentsSyncBusy(false);
-        setDocumentsSyncMessage(result.error || "Documents 동기화에 실패했습니다.");
-      } else if (result.status === "unchanged" || result.status === "ready") {
-        setDocumentsSyncBusy(false);
-        setDocumentsSyncMessage(
-          result.message || "Documents가 이미 최신 상태입니다.",
-        );
-      } else {
-        setDocumentsSyncBusy(true);
-        setDocumentsSyncMessage(
-          result.message || "Documents 동기화를 백그라운드에서 실행 중입니다.",
-        );
-      }
-    } catch (err) {
-      setDocumentsSyncBusy(false);
-      setDocumentsSyncMessage(
-        err instanceof Error ? err.message : "Documents 동기화에 실패했습니다.",
-      );
-    }
-  }
-
-  useEffect(() => {
-    if (!documentsSyncBusy && !documentsSyncPopupOpen) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    async function pollDocumentsSync() {
-      try {
-        const next = await api.getDocumentsStatus();
-        if (cancelled) return;
-        const busy = next.status === "queued" || next.status === "running";
-        setDocumentsSyncBusy(busy);
-        if (next.progress) {
-          setDocumentsSyncProgress(next.progress);
-        }
-        if (busy) {
-          setDocumentsSyncMessage(
-            next.message || "Documents 동기화를 백그라운드에서 실행 중입니다.",
-          );
-          timer = setTimeout(pollDocumentsSync, 1500);
-        } else if (next.status === "ready" || next.status === "unchanged") {
-          setDocumentsSyncMessage(next.message || "Documents 동기화가 완료되었습니다.");
-        } else if (next.status === "idle") {
-          setDocumentsSyncMessage(
-            next.message || documentsSyncMessage || "Documents 동기화가 완료되었습니다.",
-          );
-        } else if (next.status === "error") {
-          setDocumentsSyncMessage(next.error || "Documents 동기화에 실패했습니다.");
-        }
-      } catch {
-        if (cancelled) return;
-        if (documentsSyncBusy) {
-          timer = setTimeout(pollDocumentsSync, 4000);
-        }
-      }
-    }
-
-    void pollDocumentsSync();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [documentsSyncBusy, documentsSyncPopupOpen]);
 
   function renderTask(task: Task, hidePinBadge = false) {
     return (
@@ -578,16 +470,18 @@ export function Sidebar({
                 <span>MCP ({mcpServers.length})</span>
               </button>
               <button
-                ref={documentsBtnRef}
                 type="button"
-                className={`sidebar-menu-btn${drawer === "documents" || documentsSyncBusy ? " is-active" : ""}`}
-                aria-expanded={drawer === "documents"}
+                className={`sidebar-menu-btn${documentsOpen ? " is-active" : ""}`}
+                aria-expanded={documentsOpen}
                 aria-haspopup="dialog"
-                title={documentsSyncMessage ?? "Documents"}
-                onClick={() => toggleDrawer("documents")}
+                title="Documents"
+                onClick={() => {
+                  onCloseDrawer();
+                  setDocumentsOpen(true);
+                }}
               >
                 <DocumentsIcon className="sidebar-icon" />
-                <span>{documentsSyncBusy ? "Documents (Syncing…)" : "Documents"}</span>
+                <span>Documents</span>
               </button>
               <button
                 ref={knowledgeBtnRef}
@@ -813,19 +707,6 @@ export function Sidebar({
           onClose={handleDrawerClose}
         />
       )}
-      {drawer === "documents" && (
-        <ConfigDrawer
-          title="Documents"
-          options={[...DOCUMENTS_OPTIONS]}
-          selected={[]}
-          mode="single"
-          anchorEl={documentsBtnRef.current}
-          onChange={(next) => {
-            if (next[0]) void handleDocumentsAction(next[0]);
-          }}
-          onClose={handleDrawerClose}
-        />
-      )}
       {drawer === "knowledge" && (
         <ConfigDrawer
           title="Conversation Map"
@@ -867,28 +748,8 @@ export function Sidebar({
         />
       )}
 
-      {documentsConfigureOpen && (
-        <DocumentsConfigureModal
-          onClose={() => setDocumentsConfigureOpen(false)}
-          onFileUploaded={() => {
-            void handleDocumentsAction("Sync");
-          }}
-        />
-      )}
-      {documentsListOpen && (
-        <DocumentsListModal
-          kind={documentsListKind}
-          onClose={() => setDocumentsListOpen(false)}
-        />
-      )}
-      {documentsSyncPopupOpen && (
-        <SyncProgressModal
-          title="Documents Sync"
-          busy={documentsSyncBusy}
-          message={documentsSyncMessage}
-          progress={documentsSyncProgress}
-          onClose={() => setDocumentsSyncPopupOpen(false)}
-        />
+      {documentsOpen && (
+        <DocumentsListModal onClose={() => setDocumentsOpen(false)} />
       )}
       {knowledgeSyncPopupOpen && (
         <SyncProgressModal

@@ -40,7 +40,6 @@ type DrawerKind =
   | "mcp"
   | "model"
   | "appearance"
-  | "documents"
   | "knowledge"
   | null;
 
