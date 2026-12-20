@@ -2466,8 +2466,6 @@ async def create_agent(
         "graph memory",
         "kb_retriever",
         "kb-retriever",
-        "imageGeneration",
-        "image_generation",
     ):
         params = server_params.get(server_name)
         if params and params.get("transport") == "stdio":
