@@ -90,7 +90,38 @@ _EXCLUDED_SNAPSHOT_DIRS = frozenset({
     ".mypy_cache",
     ".pytest_cache",
     ".session_storage",  # scan only the active user's ARTIFACTS_DIR below
+    "data",  # per-user task DBs and other local session stores
 })
+
+
+def is_internal_artifact_path(path: str) -> bool:
+    """True for app-owned files that must not appear as generated chat files.
+
+    Task/message SQLite lives under WORKING_DIR/data. Those files change while a
+    turn runs, so a working-dir mtime snapshot can otherwise list them.
+    """
+    if not path:
+        return False
+    text = str(path).replace("\\", "/").split("?", 1)[0].strip()
+    if not text or text.startswith(("http://", "https://")):
+        return False
+
+    data_root = os.path.realpath(os.path.join(WORKING_DIR, "data"))
+    candidates = [text]
+    if not os.path.isabs(text):
+        candidates.append(os.path.join(WORKING_DIR, text.lstrip("./")))
+    for candidate in candidates:
+        try:
+            real = os.path.realpath(candidate)
+            if os.path.commonpath([real, data_root]) == data_root:
+                return True
+        except (OSError, ValueError):
+            pass
+
+    rel = text.lstrip("./")
+    if not os.path.isabs(text) and (rel == "data" or rel.startswith("data/")):
+        return True
+    return False
 
 
 def set_user_artifacts(user_id: str | None) -> str:
@@ -1003,7 +1034,11 @@ def execute_code(code: str) -> str:
             result = "Code executed successfully (no output)."
 
         after_files = _working_dir_files_mtime_snapshot()
-        touched = _touched_artifact_paths(before_files, after_files)
+        touched = [
+            r
+            for r in _touched_artifact_paths(before_files, after_files)
+            if not is_internal_artifact_path(r)
+        ]
         artifact_rels = [
             r
             for r in touched

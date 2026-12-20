@@ -5,8 +5,8 @@ uvicorn[standard]
 
 # AWS / AgentCore
 bedrock-agentcore
-boto3>=1.43.32
-botocore>=1.43.32
+boto3>=1.44.19
+botocore>=1.44.19
 aws-bedrock-token-generator
 
 # OpenTelemetry (agent runtime)

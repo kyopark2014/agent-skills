@@ -1916,8 +1916,17 @@ def _parse_execute_code_artifact_paths(tool_content: str) -> list:
     out = []
     for line in rest.splitlines():
         line = line.strip()
-        if line:
+        if line and not langgraph_agent.is_internal_artifact_path(line):
             out.append(line)
+    return out
+
+
+def _public_artifact_urls(artifact_urls: list) -> list:
+    """Drop app-internal paths such as data/users/*.db from the chat file list."""
+    out = []
+    for url in artifact_urls or []:
+        if url and not langgraph_agent.is_internal_artifact_path(str(url)):
+            out.append(url)
     return out
 
 
@@ -1925,6 +1934,7 @@ def _format_artifact_links_markdown(artifact_urls: list) -> str:
     """Append artifact list for the reply. Local files: relative path only (no file:// links)."""
     from pathlib import Path
 
+    artifact_urls = _public_artifact_urls(artifact_urls)
     if not artifact_urls:
         return ""
     lines = ["", "### 생성된 파일"]
@@ -2302,6 +2312,18 @@ def append_tool_guidance_to_prompt(
             "데스크톱 GUI(클릭·드래그·스크린샷)는 computer-use skill 스크립트 "
             "`python skills/computer-use/scripts/computer_use.py` 를 사용하세요. "
             "앱 실행만 필요하면 mac-operator `open`을 먼저 쓰세요."
+        )
+
+    if "aws-context" in selected_skills:
+        extras.append(
+            "문서 조회는 aws-context skill을 사용하세요. "
+            'get_skill_instructions(plugin_name="base", skill_name="aws-context")로 로드한 뒤 '
+            "`python skills/aws-context/scripts/query_context.py` 로 "
+            "status / retrieve를 실행하세요. "
+            "문서 근거는 retrieve로 application/config.json의 "
+            "managed_knowledge_base_id(agent-skills-managed-kb)를 조회하세요. "
+            "aws-context-managed-kb 등 다른 프로젝트 KB를 조회하지 마세요. "
+            "추측으로 값을 만들지 마세요. ad-hoc boto3/aws CLI로 대체하지 마세요."
         )
 
     parallel_tools: list[str] = []
@@ -2947,7 +2969,7 @@ async def _run_langgraph_agent_impl(
             if refs:
                 references.extend(refs)
             if urls:
-                artifacts.extend(urls)
+                artifacts.extend(_public_artifact_urls(urls))
             if content:
                 logger.info(f"content: {content}")
 

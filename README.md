@@ -200,6 +200,7 @@ skills/
 | skill-creator | 새 스킬 설계·패키징 |
 | memory-manager | MEMORY.md 기반 워크스페이스 메모리 |
 | retrieve | Knowledge Base RAG |
+| aws-context | agent-skills Managed Knowledge Base 문서 조회 |
 | graphify | 지식 그래프 구축·질의 |
 
 동작은 [skill.py](./application/skill.py)의 `SkillManager`가 담당합니다. Web UI Task에서 고른 skill 목록이 `build_skill_prompt()` → 시스템 프롬프트로 전달됩니다.
