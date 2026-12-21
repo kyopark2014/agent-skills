@@ -193,7 +193,10 @@ def _s3_key_with_user(prefix: str, rest: str) -> str:
 
 
 def _public_url_for_key(key: str) -> str:
-    """Build a CloudFront/sharing URL with each path segment quoted."""
+    """Prefer S3_presigned GET; fall back to CloudFront/sharing URL."""
+    signed = _presigned_get_url_for_key(key)
+    if signed:
+        return signed
     base = (sharing_url or "").rstrip("/")
     quoted = "/".join(quote(seg) for seg in key.split("/") if seg != "")
     return f"{base}/{quoted}"

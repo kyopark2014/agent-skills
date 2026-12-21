@@ -390,8 +390,8 @@ def _upload_bytes_to_s3(
         if inline_pdf:
             put_params["ContentDisposition"] = "inline"
         s3_client.put_object(**put_params)
-        url = None
-        if utils.sharing_url:
+        url = utils.generate_presigned_get(bucket, s3_key)
+        if not url and utils.sharing_url:
             parts = [quote(p) for p in s3_key.split("/")]
             url = f"{utils.sharing_url.rstrip('/')}/{'/'.join(parts)}"
         return {"s3_key": s3_key, "url": url}
@@ -414,7 +414,13 @@ def _delete_s3_key(s3_key: str) -> None:
 
 
 def _public_url_for_key(s3_key: str | None) -> str | None:
-    if not s3_key or not utils.sharing_url:
+    if not s3_key:
+        return None
+    bucket = utils.ensure_s3_bucket()
+    signed = utils.generate_presigned_get(bucket, s3_key)
+    if signed:
+        return signed
+    if not utils.sharing_url:
         return None
     parts = [quote(p) for p in s3_key.split("/")]
     return f"{utils.sharing_url.rstrip('/')}/{'/'.join(parts)}"

@@ -1521,8 +1521,12 @@ def upload_to_s3(
         logger.info("upload response: %s", response)
 
         url = None
-        if sharing_url:
-            url = f"{sharing_url.rstrip('/')}/{relative_url_path}"
+        if s3_key:
+            url = generate_presigned_get(s3_bucket, s3_key) or (
+                f"{sharing_url.rstrip('/')}/{relative_url_path}"
+                if sharing_url
+                else None
+            )
 
         return {
             "file_name": file_name,
@@ -1533,6 +1537,102 @@ def upload_to_s3(
     except Exception:
         logger.error("Error uploading to S3: %s", traceback.format_exc())
         return None
+
+
+def _presign_expires_in(requested: int = 3600) -> int:
+    """Cap GET expiry by the remaining lifetime of temporary AWS credentials."""
+    expires = max(60, int(requested))
+    try:
+        creds = _s3_client_for_presign()._request_signer._credentials
+        expiry = getattr(creds, "_expiry_time", None)
+        if expiry is None:
+            return expires
+        from datetime import datetime, timezone
+
+        if getattr(expiry, "tzinfo", None) is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        remaining = int((expiry - datetime.now(timezone.utc)).total_seconds()) - 30
+        if remaining > 0:
+            expires = min(expires, remaining)
+    except Exception:
+        logger.debug("could not read credential expiry for_presign", exc_info=True)
+    return max(60, expires)
+
+
+def generate_presigned_get(
+    bucket: str | None,
+    key: str | None,
+    *,
+    expires_in: int = 3600,
+    inline: bool = True,
+    file_name: str | None = None,
+) -> str | None:
+    """Return a short-lived S3 GET URL for browser open/download, or None."""
+    from urllib.parse import quote
+
+    b = (bucket or "").strip()
+    k = (key or "").lstrip("/")
+    if not b or not k:
+        return None
+    name = (
+        (file_name or os.path.basename(k) or "download")
+        .replace('"', "")
+        .replace("\r", "")
+        .replace("\n", "")
+    )
+    ascii_name = name.encode("ascii", "ignore").decode("ascii").strip(" .") or "download"
+    disposition = (
+        f'inline; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name)}'
+        if inline
+        else f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name)}'
+    )
+    try:
+        client = _s3_client_for_presign()
+        params: dict = {
+            "Bucket": b,
+            "Key": k,
+            "ResponseContentDisposition": disposition,
+        }
+        content_type = get_contents_type(name)
+        if content_type and content_type != "no info":
+            params["ResponseContentType"] = content_type
+        return client.generate_presigned_url(
+            ClientMethod="get_object",
+            Params=params,
+            ExpiresIn=_presign_expires_in(expires_in),
+            HttpMethod="GET",
+        )
+    except Exception:
+        logger.warning(
+            "presigned GET failed for s3://%s/%s", b, k, exc_info=True
+        )
+        return None
+
+
+def generate_presigned_get_for_s3_uri(
+    uri: str | None,
+    *,
+    expires_in: int = 3600,
+    inline: bool = True,
+) -> str | None:
+    """Presign ``s3://bucket/key`` (or return None if not an s3 URI)."""
+    if not uri or not isinstance(uri, str):
+        return None
+    u = uri.strip()
+    if not u.startswith("s3://"):
+        return None
+    rest = u[5:]
+    slash = rest.find("/")
+    if slash < 0:
+        return None
+    bucket = rest[:slash]
+    key = rest[slash + 1 :]
+    if not key:
+        return None
+    return generate_presigned_get(
+        bucket, key, expires_in=expires_in, inline=inline
+    )
+
 
 S3_FILES_SESSION_PREFIX = "agentcore-sessions"
 
