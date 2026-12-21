@@ -2520,56 +2520,90 @@ async def create_agent(
             server_params.pop("notion-remote", None)
 
     from application import mcp_apps_host
+    import mcp_skills
 
     mcp_apps_host.clear()
-    for server_name, params in server_params.items():
-        try:
-            # One server per adapter so tool names stay unprefixed (MCPConfig
-            # fleets prefix as {server}_{tool}).
-            # Pre-built client so we can advertise MCP Apps support;
-            # MCPAdapter(config) would build one with no extensions.
-            mcp_client = FastMCPClient(
-                {"mcpServers": {server_name: params}},
-                extensions=[MCP_APPS_CLIENT_EXTENSION],
-            )
-            async with MCPAdapter(mcp_client) as adapter:
-                logger.info(f"MCP client initialized for server: {server_name}")
-                mcp_tools = await adapter.list_tools()
-                try:
-                    n_apps = await mcp_apps_host.cache_apps_from_adapter(
-                        adapter,
-                        mcp_tools,
-                        fallback_server_name=server_name,
-                    )
-                    if n_apps:
-                        logger.info(
-                            f"Cached {n_apps} MCP App UI resource(s) from {server_name}"
-                        )
-                except Exception as app_exc:
-                    logger.warning(
-                        f"MCP Apps cache skipped for {server_name}: {app_exc}"
-                    )
-            hidden = [
-                t.name
-                for t in mcp_tools
-                if mcp_apps_host.is_app_only_tool(getattr(t, "metadata", None))
-            ]
-            if hidden:
-                logger.info(
-                    f"app-only tools hidden from the model ({server_name}): {hidden}"
+    mcp_entries: list = []
+    if server_params:
+        # Start servers together. Wall time follows the slowest server, not the sum.
+        init_sem = asyncio.Semaphore(_MCP_INIT_CONCURRENCY)
+
+        async def _load_one(server_name: str, params: dict) -> tuple[str, list, list]:
+            async with init_sem:
+                # One server per adapter so tool names stay unprefixed (MCPConfig
+                # fleets prefix as {server}_{tool}).
+                # Pre-built client so we can advertise MCP Apps support;
+                # MCPAdapter(config) would build one with no extensions.
+                mcp_client = FastMCPClient(
+                    {"mcpServers": {server_name: params}},
+                    extensions=[MCP_APPS_CLIENT_EXTENSION],
                 )
-                mcp_tools = [t for t in mcp_tools if t.name not in hidden]
+                skill_entries: list = []
+                async with MCPAdapter(mcp_client) as adapter:
+                    logger.info(f"MCP client initialized for server: {server_name}")
+                    mcp_tools = await adapter.list_tools()
+                    try:
+                        n_apps = await mcp_apps_host.cache_apps_from_adapter(
+                            adapter,
+                            mcp_tools,
+                            fallback_server_name=server_name,
+                        )
+                        if n_apps:
+                            logger.info(
+                                f"Cached {n_apps} MCP App UI resource(s) from {server_name}"
+                            )
+                    except Exception as app_exc:
+                        logger.warning(
+                            f"MCP Apps cache skipped for {server_name}: {app_exc}"
+                        )
+                    # Skills metadata rides the same open connection. Closing the
+                    # adapter first would respawn stdio servers just to call skills/list.
+                    try:
+                        skill_entries = await mcp_skills.discover_skills_from_connected_client(
+                            adapter.client,
+                            server_name,
+                            params,
+                        )
+                    except Exception as skill_exc:
+                        skill_entries = []
+                        logger.warning(
+                            "MCP skills discovery failed for %s: %s",
+                            server_name,
+                            skill_exc,
+                        )
+                        if getattr(skill_exc, "__cause__", None):
+                            logger.warning("  cause: %s", skill_exc.__cause__)
+                hidden = [
+                    t.name
+                    for t in mcp_tools
+                    if mcp_apps_host.is_app_only_tool(getattr(t, "metadata", None))
+                ]
+                if hidden:
+                    logger.info(
+                        f"app-only tools hidden from the model ({server_name}): {hidden}"
+                    )
+                    mcp_tools = [t for t in mcp_tools if t.name not in hidden]
+                return server_name, mcp_tools, skill_entries
+
+        load_results = await asyncio.gather(
+            *[_load_one(server_name, params) for server_name, params in server_params.items()],
+            return_exceptions=True,
+        )
+        for server_name, loaded in zip(server_params.keys(), load_results):
+            if isinstance(loaded, Exception):
+                logger.error(f"Failed to load MCP server '{server_name}': {loaded}")
+                if getattr(loaded, "__cause__", None):
+                    logger.error(f"  cause: {loaded.__cause__}")
+                logger.info(f"Continuing with remaining MCP servers (tools loaded: {len(tools)})")
+                continue
+            _name, mcp_tools, skill_entries = loaded
+            mcp_entries.extend(skill_entries)
             for tool in wrap_mcp_tools(mcp_tools):
                 logger.info(f"mcp_tool: {tool.name} (from {server_name})")
                 if tool.name not in [t.name for t in tools]:
                     tools.append(tool)
                 else:
                     logger.info(f"mcp_tool of {tool.name} already in tools")
-        except Exception as e:
-            logger.error(f"Failed to load MCP server '{server_name}': {e}")
-            if getattr(e, "__cause__", None):
-                logger.error(f"  cause: {e.__cause__}")
-            logger.info(f"Continuing with remaining MCP servers (tools loaded: {len(tools)})")
 
     if "notion-remote" in server_params:
         try:
@@ -2582,17 +2616,14 @@ async def create_agent(
 
     tools.extend(skill.get_skill_tools())
 
-    # Skills over MCP: discover skills advertised by connected servers.
+    # Skills over MCP were listed on the same connection as list_tools().
     mcp_skill_names: list[str] = []
     try:
-        import mcp_skills
-
-        mcp_entries = await mcp_skills.discover_mcp_skills(server_params)
         mcp_skill_names = skill.register_mcp_skills(mcp_entries)
         if mcp_skill_names:
             logger.info(f"MCP skills registered: {mcp_skill_names}")
     except Exception as mcp_skill_exc:
-        logger.warning(f"MCP skills discovery skipped: {mcp_skill_exc}")
+        logger.warning(f"MCP skills registration skipped: {mcp_skill_exc}")
 
     skill_info = skill.get_skill_info(skill_list, mcp_skill_names=mcp_skill_names)
     logger.info(f"skill_info: {skill_info}")
@@ -2629,6 +2660,11 @@ active_mcp_servers = []
 active_skills = []
 current_id = None
 active_session_id = None
+_cached_tools = None
+_cached_system_prompt = None
+_compiled_checkpointer = None
+# Parallel MCP startup. Sequential cold start waits on the slowest server last.
+_MCP_INIT_CONCURRENCY = 6
 
 
 def _notify_stream(notification_queue, message: str) -> None:
@@ -2732,6 +2768,7 @@ async def _run_langgraph_agent_impl(
     human_message: HumanMessage | None = None,
 ):
     global app, agent_config, active_mcp_servers, active_skills, current_id, active_session_id
+    global _cached_tools, _cached_system_prompt, _compiled_checkpointer
 
     artifacts = []
     references = []
@@ -2745,15 +2782,35 @@ async def _run_langgraph_agent_impl(
         run_cancel.clear(session_id)
 
     # Refresh checkpointer on the dedicated agent loop (same loop across requests).
+    # A new task session closes the previous saver and clears ``app``, but the
+    # MCP tool objects can stay cached and be rebound below.
     await ensure_checkpointer(session_id)
 
-    if (
-        app is None
-        or active_mcp_servers != mcp_servers
-        or active_skills != skill_list
-        or current_id != user_id
-        or active_session_id != session_id
-    ):
+    cache_hit = (
+        _cached_tools is not None
+        and active_mcp_servers == mcp_servers
+        and active_skills == skill_list
+        and current_id == user_id
+    )
+    if cache_hit:
+        if app is None or _compiled_checkpointer is not checkpointer:
+            app = langgraph_agent.buildChatAgentWithHistory(_cached_tools)
+            _compiled_checkpointer = checkpointer
+        thread_id = _thread_scope(session_id)
+        agent_config = {
+            "recursion_limit": 500,
+            "configurable": {
+                "thread_id": thread_id,
+                "tools": _cached_tools,
+                "system_prompt": _cached_system_prompt,
+            },
+        }
+        active_session_id = session_id
+        logger.info(
+            f"Reusing cached agent/MCP tools (session={session_id}, "
+            f"mcp_servers={mcp_servers}, skills={skill_list})"
+        )
+    else:
         active_mcp_servers = mcp_servers
         active_skills = skill_list
         current_id = user_id
@@ -2761,6 +2818,10 @@ async def _run_langgraph_agent_impl(
         app, agent_config = await create_agent(
             mcp_servers, skill_list, runtime_session_id=session_id
         )
+        configurable = (agent_config or {}).get("configurable") or {}
+        _cached_tools = configurable.get("tools")
+        _cached_system_prompt = configurable.get("system_prompt")
+        _compiled_checkpointer = checkpointer
 
     if app is None:
         logger.error("Failed to create agent - app is None")

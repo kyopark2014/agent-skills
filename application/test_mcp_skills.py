@@ -94,6 +94,74 @@ class ServerSupportsSkillsTest(unittest.TestCase):
 
         self.assertFalse(mcp_skills.server_supports_skills(Caps()))
 
+    def test_extensions_model_dump(self):
+        class Extensions:
+            def model_dump(self):
+                return {mcp_skills.SKILLS_EXTENSION_ID: {}}
+
+        class Caps:
+            extensions = Extensions()
+
+        self.assertTrue(mcp_skills.server_supports_skills(Caps()))
+
+
+class DiscoverSkillsOnOpenClientTest(unittest.IsolatedAsyncioTestCase):
+    async def test_skips_server_without_skills_extension(self):
+        class Session:
+            server_capabilities = {"extensions": {}}
+
+            async def send_request(self, request, adapter):
+                raise AssertionError("skills/list must not run without the extension")
+
+        class Client:
+            session = Session()
+            server_capabilities = Session.server_capabilities
+
+        entries = await mcp_skills.discover_skills_from_connected_client(
+            Client(),
+            "web_fetch",
+            {"transport": "stdio", "command": "node"},
+        )
+        self.assertEqual(entries, [])
+
+    async def test_lists_skills_on_existing_session(self):
+        calls: list[str] = []
+
+        class Session:
+            server_capabilities = {
+                "extensions": {mcp_skills.SKILLS_EXTENSION_ID: {}}
+            }
+
+            async def send_request(self, request, adapter):
+                calls.append(getattr(request, "method", ""))
+                return {
+                    "skills": [
+                        {
+                            "uri": "skill://my-vaults/SKILL.md",
+                            "frontmatter": {
+                                "name": "my-vaults",
+                                "description": "vault notes",
+                            },
+                            "resources": [],
+                        }
+                    ]
+                }
+
+        class Client:
+            session = Session()
+            server_capabilities = Session.server_capabilities
+
+        entries = await mcp_skills.discover_skills_from_connected_client(
+            Client(),
+            "use-vault",
+            {"transport": "http", "url": "https://example.invalid/mcp"},
+        )
+        self.assertEqual(calls, ["skills/list"])
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["name"], "my-vaults")
+        self.assertEqual(entries[0]["instructions"], "")
+        self.assertEqual(entries[0]["server"], "use-vault")
+
 
 class NegotiateMcpSessionTest(unittest.IsolatedAsyncioTestCase):
     async def test_prefers_discover(self):

@@ -39,6 +39,25 @@ class ListSkillsRequest(Request[PaginatedRequestParams, Literal["skills/list"]])
 _SkillsListAdapter = TypeAdapter(dict[str, Any])
 
 
+def _extensions_map(extensions: Any) -> dict[str, Any]:
+    if isinstance(extensions, dict):
+        return extensions
+    if extensions is None:
+        return {}
+    dump = getattr(extensions, "model_dump", None)
+    if callable(dump):
+        try:
+            dumped = dump()
+        except Exception:
+            dumped = None
+        if isinstance(dumped, dict):
+            return dumped
+    try:
+        return dict(extensions)
+    except Exception:
+        return {}
+
+
 def server_supports_skills(capabilities: Any) -> bool:
     if capabilities is None:
         return False
@@ -46,9 +65,7 @@ def server_supports_skills(capabilities: Any) -> bool:
         extensions = capabilities.get("extensions") or {}
     else:
         extensions = getattr(capabilities, "extensions", None) or {}
-    if isinstance(extensions, dict):
-        return SKILLS_EXTENSION_ID in extensions
-    return False
+    return SKILLS_EXTENSION_ID in _extensions_map(extensions)
 
 
 async def _negotiate_mcp_session(session: Any) -> None:
@@ -281,66 +298,116 @@ def load_verified_skill_md_sync(
         return pool.submit(lambda: asyncio.run(_run())).result(timeout=120)
 
 
+def _skill_entries_from_list(
+    server_name: str,
+    connection: dict[str, Any],
+    entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Turn ``skills/list`` rows into deferred registry entries (no body fetch)."""
+    discovered: list[dict[str, Any]] = []
+    for entry in entries:
+        uri = (entry.get("uri") or "").strip()
+        if not uri:
+            continue
+        fm = entry.get("frontmatter") or {}
+        if not isinstance(fm, dict):
+            fm = {}
+        name = (fm.get("name") or "").strip()
+        description = str(fm.get("description") or "")
+        if not name:
+            try:
+                name = uri.split("://", 1)[1].split("/", 1)[0]
+            except Exception:
+                name = f"{server_name}-skill"
+        discovered.append(
+            {
+                "name": name,
+                "description": description,
+                # Body left empty until get_skill_instructions (no pre-fetch).
+                "instructions": "",
+                "uri": uri,
+                "server": server_name,
+                "origin": f"mcp:{server_name}",
+                "path": f"mcp://{server_name}/{name}",
+                "connection": connection,
+                "frontmatter": dict(fm),
+                "resources": entry.get("resources"),
+            }
+        )
+        logger.info(
+            "Discovered MCP skill %s from %s (uri=%s, deferred body)",
+            name,
+            server_name,
+            uri,
+        )
+    return discovered
+
+
+async def discover_skills_on_session(
+    session: Any,
+    server_name: str,
+    connection: dict[str, Any],
+    *,
+    capabilities: Any = None,
+) -> list[dict[str, Any]]:
+    """List skill metadata on an already-open MCP session."""
+    caps = capabilities if capabilities is not None else getattr(session, "server_capabilities", None)
+    if not server_supports_skills(caps):
+        logger.info(
+            "MCP server %s has no skills extension; skip",
+            server_name,
+        )
+        return []
+    entries = await _list_skills(session)
+    if not entries:
+        return []
+    logger.info(
+        "MCP server %s skills/list → %s skill(s) (metadata only)",
+        server_name,
+        len(entries),
+    )
+    return _skill_entries_from_list(server_name, connection, entries)
+
+
+async def discover_skills_from_connected_client(
+    client: Any,
+    server_name: str,
+    connection: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """List skills on the FastMCP client opened for tool discovery.
+
+    The tool-loading connection stays open, so this does not spawn the server
+    a second time.
+    """
+    session = getattr(client, "session", None)
+    if session is None:
+        raise RuntimeError(f"MCP client for {server_name} has no open session")
+    capabilities = getattr(client, "server_capabilities", None)
+    return await discover_skills_on_session(
+        session,
+        server_name,
+        connection,
+        capabilities=capabilities,
+    )
+
+
 async def discover_mcp_skills(server_params: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """List skill metadata only (no ``resources/read``).
 
     Each item retains ``connection``, ``frontmatter``, and ``resources`` (manifest)
     so ``get_skill_instructions`` can fetch and verify on demand.
+
+    Prefer ``discover_skills_from_connected_client`` during agent startup so the
+    tool-loading connection is reused. This helper still opens a short-lived
+    session when a caller has no live client.
     """
     discovered: list[dict[str, Any]] = []
     for server_name, connection in (server_params or {}).items():
         try:
             async with _open_mcp_session(connection) as session:
-                caps = session.server_capabilities
-                if not server_supports_skills(caps):
-                    logger.info(
-                        "MCP server %s has no skills extension; skip",
-                        server_name,
-                    )
-                    continue
-                entries = await _list_skills(session)
-                if not entries:
-                    continue
-                logger.info(
-                    "MCP server %s skills/list → %s skill(s) (metadata only)",
-                    server_name,
-                    len(entries),
+                discovered.extend(
+                    await discover_skills_on_session(session, server_name, connection)
                 )
-                for entry in entries:
-                    uri = (entry.get("uri") or "").strip()
-                    if not uri:
-                        continue
-                    fm = entry.get("frontmatter") or {}
-                    if not isinstance(fm, dict):
-                        fm = {}
-                    name = (fm.get("name") or "").strip()
-                    description = str(fm.get("description") or "")
-                    if not name:
-                        try:
-                            name = uri.split("://", 1)[1].split("/", 1)[0]
-                        except Exception:
-                            name = f"{server_name}-skill"
-                    discovered.append(
-                        {
-                            "name": name,
-                            "description": description,
-                            # Body left empty until get_skill_instructions (no pre-fetch).
-                            "instructions": "",
-                            "uri": uri,
-                            "server": server_name,
-                            "origin": f"mcp:{server_name}",
-                            "path": f"mcp://{server_name}/{name}",
-                            "connection": connection,
-                            "frontmatter": dict(fm),
-                            "resources": entry.get("resources"),
-                        }
-                    )
-                    logger.info(
-                        "Discovered MCP skill %s from %s (uri=%s, deferred body)",
-                        name,
-                        server_name,
-                        uri,
-                    )
         except Exception as exc:
             logger.warning("MCP skills discovery failed for %s: %s", server_name, exc)
             if getattr(exc, "__cause__", None):
