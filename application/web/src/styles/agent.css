@@ -2973,8 +2973,17 @@ button.config-popover-choice.is-selected {
     display: none;
   }
 
+  .app-shell.sidebar-collapsed .main-header {
+    height: 51px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
   .app-shell.sidebar-collapsed .menu-btn {
     display: flex;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
   }
 }
 
