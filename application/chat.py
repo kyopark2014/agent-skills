@@ -974,7 +974,7 @@ def get_chat():
         if gateway_chat is not None:
             return gateway_chat
 
-    if is_fable_model(modelId):
+    if bedrock_data_retention.requires_aws_review(modelId):
         bedrock_data_retention.ensure_fable_data_retention(
             modelId,
             bedrock_region=bedrock_region,

@@ -29,6 +29,8 @@ _GATEWAY_MAX_TOKENS = 8192
 # Friendly / UI names → LiteLLM gateway model ids (same as application map).
 # Unknown ids are passed through unchanged so any LiteLLM model works.
 _MODEL_ALIASES: dict[str, str] = {
+    "Claude 5.6 Opus": "claude-opus-5-6",
+    "Claude 5.6 Sonnet": "claude-sonnet-5-6",
     "Claude 5.5 Opus": "claude-opus-5-5",
     "Claude 5.5 Sonnet": "claude-sonnet-5-5",
     "Claude 5.0 Sonnet": "claude-sonnet-5",
@@ -69,8 +71,10 @@ _BEDROCK_MODEL_IDS: dict[str, str] = {
     "claude-sonnet-4-6": "us.anthropic.claude-sonnet-4-6",
     "claude-sonnet-5": "us.anthropic.claude-sonnet-5",
     "claude-sonnet-5-5": "global.anthropic.claude-sonnet-5-5",
+    "claude-sonnet-5-6": "us.anthropic.claude-sonnet-5-6",
     "claude-opus-5": "us.anthropic.claude-opus-5",
     "claude-opus-5-5": "us.anthropic.claude-opus-5-5",
+    "claude-opus-5-6": "us.anthropic.claude-opus-5-6",
     "claude-fable-5": "us.anthropic.claude-fable-5",
     "claude-fable-5-1": "us.anthropic.claude-fable-5-1",
     "gpt-6.3-astra": "us.openai.gpt-6.3-astra",
