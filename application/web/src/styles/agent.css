@@ -2974,13 +2974,16 @@ button.config-popover-choice.is-selected {
   }
 
   .app-shell.sidebar-collapsed .main-header {
-    height: 51px;
-    padding-top: 0;
-    padding-bottom: 0;
+    position: relative;
+    padding-left: 64px;
   }
 
   .app-shell.sidebar-collapsed .menu-btn {
     display: flex;
+    position: absolute;
+    left: 24px;
+    top: 50%;
+    transform: translateY(-50%);
     width: 28px;
     height: 28px;
     border-radius: 6px;
