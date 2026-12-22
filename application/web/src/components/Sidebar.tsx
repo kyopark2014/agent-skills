@@ -27,6 +27,7 @@ import {
   NewTaskIcon,
   SearchIcon,
   SettingsIcon,
+  SidebarToggleIcon,
   SkillIcon,
   CloseIcon,
 } from "./SidebarIcons";
@@ -72,6 +73,7 @@ interface Props {
   sidebarResizing?: boolean;
   onSidebarResizeStart?: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onSidebarResizeReset?: () => void;
+  onCollapse?: () => void;
 }
 
 export function Sidebar({
@@ -96,6 +98,7 @@ export function Sidebar({
   sidebarResizing = false,
   onSidebarResizeStart,
   onSidebarResizeReset,
+  onCollapse,
 }: Props) {
   const skillBtnRef = useRef<HTMLButtonElement>(null);
   const mcpBtnRef = useRef<HTMLButtonElement>(null);
@@ -103,6 +106,7 @@ export function Sidebar({
   const appearanceBtnRef = useRef<HTMLButtonElement>(null);
   const knowledgeBtnRef = useRef<HTMLButtonElement>(null);
   const settingsSectionRef = useRef<HTMLDivElement>(null);
+  const brandMenuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchRequestRef = useRef(0);
   const [llmGatewayOpen, setLlmGatewayOpen] = useState(false);
@@ -115,6 +119,7 @@ export function Sidebar({
   const [knowledgeSyncMessage, setKnowledgeSyncMessage] = useState<string | null>(null);
   const [knowledgeSyncPopupOpen, setKnowledgeSyncPopupOpen] = useState(false);
   const [knowledgeSyncTitle, setKnowledgeSyncTitle] = useState("Conversation Map Sync");
+  const [brandMenuOpen, setBrandMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<Task[] | null>(null);
@@ -124,6 +129,7 @@ export function Sidebar({
   const skills = activeTask?.skills ?? config?.default_skills ?? [];
   const mcpServers = activeTask?.mcp_servers ?? config?.default_mcp_servers ?? [];
   const modelName = activeTask?.model_name ?? config?.default_model ?? "";
+  const projectTitle = formatBrandTitle(config?.projectName ?? "agent");
   const brandTitle = formatBrandTitle(config?.projectName ?? "agent", userId);
   const trimmedSearchQuery = searchQuery.trim();
   const searchActive = searchOpen && trimmedSearchQuery.length > 0;
@@ -138,7 +144,14 @@ export function Sidebar({
   function collapseSettings() {
     setSettingsExpanded(false);
     setLlmGatewayOpen(false);
+    setBrandMenuOpen(false);
     onCloseDrawer();
+  }
+
+  function openKnowledgeGraph() {
+    if (!knowledgeGraphEnabled) return;
+    collapseSettings();
+    setKnowledgeGraphOpen(true);
   }
 
   useEffect(() => {
@@ -197,6 +210,41 @@ export function Sidebar({
     collapseSettings();
     setSearchOpen(true);
   }
+
+  function toggleBrandMenu() {
+    if (brandMenuOpen) {
+      setBrandMenuOpen(false);
+      return;
+    }
+    collapseSettings();
+    closeSearch();
+    setBrandMenuOpen(true);
+  }
+
+  useEffect(() => {
+    if (!brandMenuOpen) return;
+
+    function onPointerDown(e: MouseEvent) {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      if (brandMenuRef.current?.contains(target)) return;
+      setBrandMenuOpen(false);
+    }
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setBrandMenuOpen(false);
+    }
+
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [brandMenuOpen]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -396,28 +444,42 @@ export function Sidebar({
       <aside className={`sidebar${open ? " sidebar-panel-open" : ""}`}>
         <div className="sidebar-header">
           <div className="brand-row">
-            <button
-              type="button"
-              className={`brand brand-graph-btn${knowledgeGraphEnabled ? "" : " is-disabled"}`}
-              title={
-                knowledgeGraphEnabled
-                  ? "Conversation Map 보기"
-                  : "Conversation Map이 꺼져 있습니다"
-              }
-              aria-label={
-                knowledgeGraphEnabled
-                  ? `${brandTitle} Conversation Map 보기`
-                  : brandTitle
-              }
-              aria-disabled={!knowledgeGraphEnabled}
-              onClick={() => {
-                if (!knowledgeGraphEnabled) return;
-                collapseSettings();
-                setKnowledgeGraphOpen(true);
-              }}
-            >
-              {brandTitle}
-            </button>
+            <div className="brand-menu-wrap" ref={brandMenuRef}>
+              <button
+                type="button"
+                className={`brand brand-menu-btn${brandMenuOpen ? " is-open" : ""}`}
+                title={projectTitle}
+                aria-label={`${projectTitle} 메뉴`}
+                aria-haspopup="menu"
+                aria-expanded={brandMenuOpen}
+                onClick={toggleBrandMenu}
+              >
+                <span className="brand-menu-label">{projectTitle}</span>
+                <ChevronIcon className="brand-menu-chevron" />
+              </button>
+              {brandMenuOpen && (
+                <div className="brand-menu" role="menu" aria-label={`${projectTitle} 메뉴`}>
+                  <div className="brand-menu-user" title={userId}>
+                    {userId}
+                  </div>
+                  <button
+                    type="button"
+                    className="brand-menu-item"
+                    role="menuitem"
+                    disabled={!knowledgeGraphEnabled}
+                    title={
+                      knowledgeGraphEnabled
+                        ? "Conversation Map 보기"
+                        : "Conversation Map이 꺼져 있습니다"
+                    }
+                    onClick={openKnowledgeGraph}
+                  >
+                    <KnowledgeGraphIcon className="sidebar-icon" />
+                    <span>Graph</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="sidebar-header-actions">
               <button
                 type="button"
@@ -427,6 +489,20 @@ export function Sidebar({
               >
                 <CloseIcon className="sidebar-icon" />
               </button>
+              {onCollapse && (
+                <button
+                  type="button"
+                  className="brand-collapse-btn"
+                  aria-label="사이드바 숨기기"
+                  title="사이드바 숨기기"
+                  onClick={() => {
+                    collapseSettings();
+                    onCollapse();
+                  }}
+                >
+                  <SidebarToggleIcon className="sidebar-icon" />
+                </button>
+              )}
               <button
                 type="button"
                 className={`brand-search-btn${searchOpen ? " is-active" : ""}`}
