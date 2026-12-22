@@ -513,6 +513,10 @@ export default function App() {
     setActiveTaskId(id);
     setSidebarOpen(false);
     try {
+      if (!tasks.some((task) => task.id === id)) {
+        const task = await api.getTask(id);
+        setTasks((prev) => sortTasks([task, ...prev.filter((row) => row.id !== id)]));
+      }
       await loadMessages(id);
     } catch (err) {
       uiError("task:select failed", err);
