@@ -474,14 +474,9 @@ def load_config(mcp_type):
         }
 
     elif mcp_type == "web_fetch":
-        return {
-            "mcpServers": {
-                "web_fetch": {
-                    "command": "npx",
-                    "args": ["-y", "mcp-server-fetch-typescript"]
-                }
-            }
-        }
+        # Now an in-process tool set (web_fetch_tools.py), always attached via
+        # get_builtin_tools(); no MCP server is started for it.
+        return {}
     
     elif mcp_type == "text_extraction":
         return {
