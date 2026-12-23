@@ -2369,22 +2369,22 @@ def append_tool_guidance_to_prompt(
             "경로는 vault 상대경로(예: Meeting/Note.md)이며 YAML frontmatter는 넣지 마세요."
         )
 
-    if selected & {"aws-context-mcp", "aws_context_mcp", "aws context mcp"}:
-        ac_id = mcp_config.get_aws_context_agent_context_id()
-        ac_name = mcp_config.get_aws_context_agent_context_name()
-        ac_hint = (
-            f'agentContextId="{ac_id}" (name: {ac_name})'
-            if ac_id
-            else f'Agent Context name "{ac_name}"의 ID'
-        )
+    if selected & {
+        "agentic-work-context",
+        "agentic_work_context",
+        "aws-context-mcp",
+        "aws_context_mcp",
+        "aws context mcp",
+        "aws-context",
+        "search-context",
+        "context",
+    }:
         extras.append(
-            "조직 지식·그래프·문서·테이블 조회는 aws-context-mcp 도구를 사용하세요. "
-            f"ListAgentContexts / PutTrace / RetrieveKnowledgeBase를 제외한 모든 도구 호출에 "
-            f"{ac_hint} 를 반드시 전달하세요. "
-            "검색은 context___SearchAgentContext, 관계 탐색은 context___TraverseAgentContext, "
-            "자연어 복합 질문은 context___AgenticRetrieve 또는 context___AgenticRetrieveStream, "
-            "Glue 테이블은 context___ExecuteSql을 사용하세요. "
-            "다른 Agent Context로 바꾸지 말고 agentic-work-context만 조회하세요."
+            "AWS Context(Managed KB + Glue businfo) 조회는 agentic-work-context MCP의 "
+            "context_* 도구를 사용하세요. 상세 규칙은 skill://my-agentic-work-context 또는 "
+            "Skills over MCP로 로드한 my-agentic-work-context 스킬을 따르세요. "
+            "스키마는 context_search, 수치는 context_execute_sql(businfo_parquet), "
+            "문서 근거는 context_agentic_retrieve를 우선하고 추측으로 값을 만들지 마세요."
         )
 
     if selected & {"korea-weather", "weather"}:
@@ -2488,14 +2488,16 @@ async def create_agent(
 
     server_params = langgraph_agent.load_multiple_mcp_server_parameters(mcp_json)
 
-    # use-vault's runtime is CUSTOM_JWT: authenticate as the signed-in user with
-    # their Cognito ID token. MCP tool listing happens before any model call, so
-    # bind the session user explicitly instead of relying on the interceptor.
-    vault_params = server_params.get("use-vault")
-    if vault_params and vault_params.get("transport") == "http":
-        from application import cognito_jwt_auth
+    # CUSTOM_JWT runtimes (use-vault, agentic-work-context): authenticate as the
+    # signed-in user with their Cognito ID token. MCP tool listing happens before
+    # any model call, so bind the session user explicitly instead of relying on
+    # the interceptor.
+    from application import cognito_jwt_auth
 
-        vault_params["auth"] = cognito_jwt_auth.CognitoJwtAuth(user_id=user_id)
+    for jwt_server in ("use-vault", "agentic-work-context"):
+        jwt_params = server_params.get(jwt_server)
+        if jwt_params and jwt_params.get("transport") == "http":
+            jwt_params["auth"] = cognito_jwt_auth.CognitoJwtAuth(user_id=user_id)
 
     # Pass current user_id to per-user MCP servers via process env
     for server_name in (

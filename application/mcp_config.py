@@ -27,8 +27,21 @@ workingDir = os.path.dirname(os.path.abspath(__file__))
 # 상위 디렉토리의 contents 폴더 경로 추가
 parent_dir = os.path.dirname(workingDir)
 contents_dir = os.path.join(parent_dir, "contents")
+# sibling agentic-work/MCP/agentic-work-context (Skills over MCP for AWS Context)
+_src_root = os.path.dirname(parent_dir)
+_agentic_work_root = os.path.join(_src_root, "agentic-work")
+_agentic_work_context_dir = os.path.join(
+    _agentic_work_root, "MCP", "agentic-work-context"
+)
+_agentic_work_context_server = os.path.join(
+    _agentic_work_context_dir, "mcp_server_agentic_work_context.py"
+)
+_agentic_work_context_local_config = os.path.join(
+    _agentic_work_context_dir, "config.json"
+)
 logger.info(f"workingDir: {workingDir}")
 logger.info(f"contents_dir: {contents_dir}")
+logger.info(f"agentic_work_context_dir: {_agentic_work_context_dir}")
 
 # AgentCore forwards this header to the last30days MCP container.
 LAST30DAYS_SCRAPECREATORS_HEADER = (
@@ -219,29 +232,110 @@ def get_last30days_mcp_url() -> str | None:
     return _runtime_mcp_url_from_arn(arn, r)
 
 
-def get_aws_context_mcp_url() -> str:
-    """AWS-hosted Context MCP endpoint (SigV4 service: context-mcp)."""
+def _mcp_cfg_value(data: dict, *keys: str) -> str:
+    for key in keys:
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _read_json_file(path: str) -> dict:
+    if not path or not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        logger.warning("Failed reading %s: %s", path, e)
+        return {}
+
+
+def _is_official_aws_context_mcp_url(url: str) -> bool:
+    return "context-mcp." in (url or "") and ".api.aws/" in (url or "")
+
+
+def _resolve_agentic_work_context_config_path() -> str | None:
+    """Prefer agentic-work-context config.json for local stdio MCP."""
+    env = (os.environ.get("AWS_CONTEXT_CONFIG") or "").strip()
+    if env and os.path.isfile(env):
+        return env
+    for candidate in (
+        _agentic_work_context_local_config,
+        os.path.join(_agentic_work_root, "aws_context_config.json"),
+        os.path.join(_agentic_work_root, "application", "config.json"),
+        os.path.join(workingDir, "config.json"),
+    ):
+        data = _read_json_file(candidate)
+        if data.get("agent_context_id"):
+            return candidate
+    return None
+
+
+def get_aws_context_mcp_url() -> str | None:
+    """Streamable-HTTP URL for agentic-work/MCP/agentic-work-context."""
     configured = (
-        config.get("aws_context_mcp_url")
-        or os.environ.get("aws_context_mcp_url")
-        or os.environ.get("AWS_CONTEXT_MCP_URL")
+        config.get("agentic_work_context_mcp_url")
+        or os.environ.get("agentic_work_context_mcp_url")
+        or os.environ.get("AGENTIC_WORK_CONTEXT_MCP_URL")
         or ""
     ).strip()
-    if configured:
+    if configured and not _is_official_aws_context_mcp_url(configured):
         return configured.rstrip("/")
+
+    for sibling_cfg in (
+        _agentic_work_context_local_config,
+        os.path.join(_agentic_work_root, "aws_context_config.json"),
+        os.path.join(_agentic_work_root, "application", "config.json"),
+    ):
+        data = _read_json_file(sibling_cfg)
+        url = _mcp_cfg_value(
+            data,
+            "agentic_work_context_mcp_url",
+            "mcp_url",
+        )
+        if url and not _is_official_aws_context_mcp_url(url):
+            return url.rstrip("/")
+        arn = _mcp_cfg_value(
+            data,
+            "agentic_work_context_mcp_runtime_arn",
+            "agent_runtime_arn",
+        )
+        r = (
+            data.get("agentic_work_context_mcp_region")
+            or data.get("region")
+            or region
+            or "us-west-2"
+        )
+        if arn:
+            return _runtime_mcp_url_from_arn(arn, r)
+
     r = (
-        config.get("aws_context_mcp_region")
+        config.get("agentic_work_context_mcp_region")
         or config.get("region")
         or region
         or "us-west-2"
     )
-    return f"https://context-mcp.{r}.api.aws/mcp"
+    arn = (
+        config.get("agentic_work_context_mcp_runtime_arn")
+        or os.environ.get("agentic_work_context_mcp_runtime_arn")
+        or os.environ.get("AGENTIC_WORK_CONTEXT_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        return None
+    return _runtime_mcp_url_from_arn(arn, r)
 
 
 def get_aws_context_agent_context_id() -> str:
-    """Default Agent Context for aws-context-mcp searches (agentic-work-context)."""
+    """Default Agent Context used by agentic-work-context MCP."""
+    sibling = _read_json_file(_agentic_work_context_local_config) or _read_json_file(
+        os.path.join(_agentic_work_root, "aws_context_config.json")
+    )
     return (
-        config.get("agent_context_id")
+        _mcp_cfg_value(sibling, "agent_context_id")
+        or config.get("agent_context_id")
         or os.environ.get("agent_context_id")
         or os.environ.get("AGENT_CONTEXT_ID")
         or ""
@@ -249,8 +343,12 @@ def get_aws_context_agent_context_id() -> str:
 
 
 def get_aws_context_agent_context_name() -> str:
+    sibling = _read_json_file(_agentic_work_context_local_config) or _read_json_file(
+        os.path.join(_agentic_work_root, "aws_context_config.json")
+    )
     return (
-        config.get("agent_context_name")
+        _mcp_cfg_value(sibling, "agent_context_name")
+        or config.get("agent_context_name")
         or os.environ.get("agent_context_name")
         or "agentic-work-context"
     ).strip()
@@ -605,23 +703,62 @@ def load_config(mcp_type):
             }
         }
 
-    elif mcp_type in ("aws-context-mcp", "aws_context_mcp", "aws context mcp"):
-        # Official AWS-hosted Context MCP (https://docs.aws.amazon.com/context/latest/userguide/mcp-server.html)
+    elif mcp_type in (
+        "agentic-work-context",
+        "agentic_work_context",
+        "aws-context-mcp",
+        "aws_context_mcp",
+        "aws context mcp",
+        "aws-context",
+        "search-context",
+        "context",
+    ):
+        # agentic-work/MCP/agentic-work-context (AgentCore Runtime, CUSTOM_JWT).
+        # Old UI names (aws-context-mcp) stay as aliases for saved tasks.
         mcp_url = get_aws_context_mcp_url()
-        auth_region = (
-            config.get("aws_context_mcp_region")
-            or config.get("region")
-            or region
-            or "us-west-2"
+        if mcp_url:
+            logger.info("Using agentic-work-context AgentCore Runtime: %s", mcp_url)
+            return {
+                "mcpServers": {
+                    "agentic-work-context": {
+                        "type": "streamable_http",
+                        "url": mcp_url,
+                        "auth_type": "cognito_jwt",
+                    }
+                }
+            }
+        if not os.path.isfile(_agentic_work_context_server):
+            logger.info(
+                "agentic-work-context MCP skipped: AgentCore URL missing and local "
+                "server not found at %s",
+                _agentic_work_context_server,
+            )
+            return {}
+        cfg_path = _resolve_agentic_work_context_config_path()
+        if not cfg_path:
+            logger.info(
+                "agentic-work-context MCP skipped: Agent Context config.json not found "
+                "under agentic-work/MCP/agentic-work-context."
+            )
+            return {}
+        env = {
+            "AWS_CONTEXT_CONFIG": cfg_path,
+            "PYTHONPATH": _agentic_work_context_dir,
+            "MCP_TRANSPORT": "stdio",
+        }
+        existing = os.environ.get("PYTHONPATH")
+        if existing:
+            env["PYTHONPATH"] = f"{_agentic_work_context_dir}{os.pathsep}{existing}"
+        logger.info(
+            "Using local agentic-work-context stdio MCP cfg=%s",
+            cfg_path,
         )
         return {
             "mcpServers": {
-                "aws-context-mcp": {
-                    "type": "streamable_http",
-                    "url": mcp_url,
-                    "auth_type": "aws_sigv4",
-                    "auth_region": auth_region,
-                    "auth_service": "context-mcp",
+                "agentic-work-context": {
+                    "command": sys.executable or "python3",
+                    "args": [_agentic_work_context_server],
+                    "env": env,
                 }
             }
         }

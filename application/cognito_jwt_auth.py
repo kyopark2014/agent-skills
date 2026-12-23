@@ -1,6 +1,7 @@
 """httpx2 Auth that adds the signed-in user's Cognito ID token as a Bearer header.
 
-Used for MCP runtimes whose inbound auth is CUSTOM_JWT (use-vault). The token is
+Used for MCP runtimes whose inbound auth is CUSTOM_JWT (use-vault,
+agentic-work-context). The token is
 read per request so a refreshed token applies without rebuilding the MCP client.
 """
 
@@ -55,6 +56,6 @@ class CognitoJwtAuth(httpx2.Auth):
         uid = _session_user_id(self.user_id)
         token = cognito_auth.get_id_token(uid) if uid else ""
         if not token:
-            raise RuntimeError("Cognito sign-in required for use-vault MCP")
+            raise RuntimeError("Cognito sign-in required for this MCP")
         request.headers["Authorization"] = f"Bearer {token}"
         yield request
