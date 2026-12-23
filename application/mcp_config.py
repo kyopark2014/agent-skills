@@ -567,16 +567,16 @@ def load_config(mcp_type):
         }
 
     elif mcp_type == "websearch":
-        gateway_url = get_agentcore_gateway_mcp_url("managed-agent", "us-west-2")
+        gateway_url = get_agentcore_gateway_mcp_url("agent-gateway", "us-west-2")
         if not gateway_url:
             logger.info(
                 "AgentCore gateway websearch MCP skipped: "
-                "managed-agent not found in us-west-2."
+                "agent-gateway not found in us-west-2."
             )
             return {}
         return {
             "mcpServers": {
-                "managed-agent": {
+                "agent-gateway": {
                     "type": "streamable_http",
                     "url": gateway_url,
                     "auth_type": "aws_sigv4",
@@ -771,6 +771,20 @@ def load_config(mcp_type):
                     "type": "streamable_http",
                     "url": "https://mcp.notion.com/mcp",
                     "auth_type": "notion_bearer",
+                }
+            }
+        }
+
+    elif mcp_type in ("agent-gateway", "managed_agent_gateway"):
+        # AgentCore Gateway (IAM / SigV4), us-west-2.
+        return {
+            "mcpServers": {
+                "agent-gateway": {
+                    "type": "streamable_http",
+                    "url": "https://agent-gateway-ijrghlyzdu.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp",
+                    "auth_type": "aws_sigv4",
+                    "auth_region": "us-west-2",
+                    "auth_service": "bedrock-agentcore",
                 }
             }
         }

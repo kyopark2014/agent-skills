@@ -19,7 +19,7 @@ from bedrock_agentcore.memory import MemoryClient
 project_name = "agent-skills"
 region = "us-west-2"
 AGENTCORE_GATEWAY_REGION = "us-west-2"
-AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
+AGENTCORE_WEBSEARCH_GATEWAY_NAME = "agent-gateway"
 vector_index_name = project_name
 cloudfront_comment = f"CloudFront-for-{project_name}"
 oai_comment = f"OAI for {vector_index_name}"
@@ -479,12 +479,12 @@ def delete_agentcore_memory() -> bool:
 
 
 def delete_agentcore_websearch_gateway(skip_confirmation: bool = False) -> bool:
-    """Delete AgentCore managed-agent gateway (websearch target) and its targets.
+    """Delete AgentCore agent-gateway gateway (websearch target) and its targets.
 
     Returns True when the gateway was deleted or did not exist.
     Returns False when the user declined deletion or deletion failed.
     """
-    logger.info("[4/6] Deleting AgentCore managed-agent gateway")
+    logger.info("[4/6] Deleting AgentCore agent-gateway gateway")
 
     gateway_id = None
     try:
@@ -511,11 +511,11 @@ def delete_agentcore_websearch_gateway(skip_confirmation: bool = False) -> bool:
             print("This includes ALL targets on the shared gateway (websearch + use-vault if present).")
             print("=" * 60)
             response = input(
-                "\nDelete AgentCore managed-agent gateway (shared websearch)? (yes/no) [no]: "
+                "\nDelete AgentCore agent-gateway gateway (shared websearch)? (yes/no) [no]: "
             ).strip().lower()
             if response != "yes":
                 logger.info(
-                    "  Skipping managed-agent gateway deletion (default: no)."
+                    "  Skipping agent-gateway gateway deletion (default: no)."
                 )
                 return False
 
