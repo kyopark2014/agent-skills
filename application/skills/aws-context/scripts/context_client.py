@@ -1,6 +1,6 @@
 """AWS Context API helpers for the aws-context skill.
 
-Adapted from aws-context/MCP/search-context/context_client.py.
+Adapted from aws-context/MCP/aws-context/context_client.py.
 """
 
 from __future__ import annotations
