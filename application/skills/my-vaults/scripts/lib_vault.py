@@ -4,12 +4,12 @@
 ob-note is a standalone site (default ``https://vault.my-agentic-ai.click``).
 APIs live at ``/api/...`` (not the legacy ``/vault/api/...`` prefix).
 
-Auth order (production AgentCore cannot read session-signing-key):
-  1. VAULT_AGENT_TOKEN / Secrets Manager ``{project}/vault-agent-token``
-     or ``ob-note/vault-agent-token`` / legacy ``ob-docs/vault-agent-token``
-     → ``Authorization: VaultAgent v1.<payload>.<sig>``
-  2. SESSION_SIGNING_KEY (local / app ECS) → Bearer session cookie token
-  3. Loopback + no key → unauthenticated (ob-note ALLOW_LOCAL_AUTH_BYPASS)
+Auth order:
+  1. The user's Cognito ID token (agentic-work's user pool, Google federation)
+     → ``Authorization: Bearer <ID token>``; ob-note verifies it via JWKS
+  2. Legacy VAULT_AGENT_TOKEN HMAC, only when ``VAULT_LEGACY_HMAC=on``
+  3. SESSION_SIGNING_KEY (local / app ECS) → Bearer session cookie token
+  4. Loopback + no key → unauthenticated (ob-note ALLOW_LOCAL_AUTH_BYPASS)
 """
 
 from __future__ import annotations
@@ -331,12 +331,65 @@ def _is_loopback(url: str) -> bool:
     return host in {"localhost", "127.0.0.1", "::1"}
 
 
+def _legacy_hmac_allowed() -> bool:
+    value = (os.environ.get("VAULT_LEGACY_HMAC") or "").strip().lower()
+    return value in ("on", "1", "true", "yes", "enabled")
+
+
+def _import_application_module(name: str):
+    """Import ``application.<name>`` from skill scripts or the app process."""
+    import importlib
+    import sys
+
+    try:
+        return importlib.import_module(f"application.{name}")
+    except ImportError:
+        pass
+    app_dir = Path(__file__).resolve().parents[3]
+    root = app_dir.parent
+    for path in (str(root), str(app_dir)):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    try:
+        return importlib.import_module(f"application.{name}")
+    except ImportError:
+        return importlib.import_module(name)
+
+
+def _vault_actor_id(user_id: str) -> str:
+    """Map the local login id to the ob-note vault owner email when configured."""
+    try:
+        mcp_apps_host = _import_application_module("mcp_apps_host")
+        return mcp_apps_host.resolve_vault_actor_id(user_id)
+    except Exception:
+        return (user_id or "").strip()
+
+
+def _cognito_id_token(user_id: str) -> tuple[Optional[str], Optional[str]]:
+    """The signed-in user's Cognito ID token (None when they have no Cognito session)."""
+    try:
+        cognito_auth = _import_application_module("cognito_auth")
+        token = cognito_auth.get_id_token((user_id or "").strip())
+    except Exception as exc:
+        return None, f"cognito id token not available: {exc}"
+    return (token or None), (None if token else "no Cognito session for this user")
+
+
 def _auth_headers(user_id: str, *, require_auth: bool = True) -> dict[str, str]:
     headers = {"Accept": "application/json"}
     errors: list[str] = []
 
-    agent_token, agent_errors = _vault_agent_token()
-    errors.extend(agent_errors)
+    token, token_error = _cognito_id_token(user_id)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        return headers
+    if token_error:
+        errors.append(token_error)
+
+    agent_token: Optional[bytes] = None
+    if _legacy_hmac_allowed():
+        agent_token, agent_errors = _vault_agent_token()
+        errors.extend(agent_errors)
     if agent_token:
         cred = _sign_vault_agent(user_id, agent_token)
         headers["Authorization"] = f"{VAULT_AGENT_SCHEME} {cred}"

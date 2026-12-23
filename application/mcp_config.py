@@ -106,7 +106,7 @@ def _runtime_mcp_url_from_arn(arn: str, mcp_region: str) -> str:
 
 
 def get_use_vault_mcp_url() -> str | None:
-    """Streamable-HTTP URL for ob-note use-vault AgentCore Runtime MCP (IAM SigV4)."""
+    """Streamable-HTTP URL for ob-note use-vault AgentCore Runtime MCP (CUSTOM_JWT)."""
     configured = (
         config.get("use_vault_mcp_url")
         or os.environ.get("use_vault_mcp_url")
@@ -594,20 +594,13 @@ def load_config(mcp_type):
                 "use_vault_mcp_runtime_arn not configured."
             )
             return {}
-        auth_region = (
-            config.get("use_vault_mcp_region")
-            or config.get("region")
-            or region
-            or "us-west-2"
-        )
         return {
             "mcpServers": {
                 "use-vault": {
                     "type": "streamable_http",
                     "url": mcp_url,
-                    "auth_type": "aws_sigv4",
-                    "auth_region": auth_region,
-                    "auth_service": "bedrock-agentcore",
+                    # Runtime inbound auth is CUSTOM_JWT (agentic-work Cognito).
+                    "auth_type": "cognito_jwt",
                 }
             }
         }

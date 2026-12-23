@@ -11,11 +11,13 @@ import urllib.parse
 import urllib.request
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 try:
-    from application import utils
+    from application import cognito_auth, utils
 except ImportError:
+    import cognito_auth  # type: ignore
     import utils  # type: ignore
 
 logger = logging.getLogger("routes_auth")
@@ -23,7 +25,6 @@ logger = logging.getLogger("routes_auth")
 router = APIRouter(prefix="/api/session", tags=["session"])
 
 SESSION_COOKIE = "agent_user_id"
-TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 # agentic-work and peers store opaque HMAC cookies under the same name.
 _SIGNED_COOKIE_PREFIX = "v1."
 _MAX_PLAIN_USER_ID_LEN = 128
@@ -58,11 +59,6 @@ class SessionSettingsPatch(BaseModel):
     graph_pattern: str | None = None
 
 
-def _google_client_id() -> str:
-    cfg = utils.load_config()
-    return (cfg.get("google_client_id") or "").strip()
-
-
 def _env_bypass_flag() -> bool:
     return os.environ.get("ALLOW_LOCAL_AUTH_BYPASS", "").strip().lower() in {
         "1",
@@ -80,18 +76,20 @@ def is_loopback_request(request: Request) -> bool:
 
 
 def local_auth_bypass_enabled(request: Request) -> bool:
-    """Allow plain User ID login when Google is not required.
+    """Allow plain User ID login without Cognito.
 
     True when:
     - ALLOW_LOCAL_AUTH_BYPASS is set, or
-    - google_client_id is not configured (agent-skills default).
+    - Cognito is not configured (local development default).
 
+    Once Cognito is configured the bypass is off unless the env flag is set, so
+    a deployed instance cannot be entered by typing an email address.
     The request Host header is client-controlled, so it is never consulted:
     a forged ``Host: localhost`` must not enable the bypass.
     """
     if _env_bypass_flag():
         return True
-    return not bool(_google_client_id())
+    return not cognito_auth.is_configured()
 
 
 def _llm_gateway_ready() -> bool:
@@ -99,47 +97,6 @@ def _llm_gateway_ready() -> bool:
     url = (cfg.get("llm_gateway_url") or "").strip()
     key = utils.get_llm_gateway_key()
     return bool(url and key)
-
-
-def verify_google_token(token: str, client_id: str) -> dict:
-    url = f"{TOKENINFO_URL}?id_token={urllib.parse.quote(token)}"
-    req = urllib.request.Request(url)
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            idinfo = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        raise ValueError(f"Token verification failed ({e.code}): {body}") from e
-    except Exception as e:
-        raise ValueError(f"Token verification request failed: {e}") from e
-
-    if idinfo.get("aud") != client_id:
-        raise ValueError(f"Invalid audience: {idinfo.get('aud')}")
-    email = (idinfo.get("email") or "").strip()
-    if not email:
-        raise ValueError("Google token missing email")
-    return idinfo
-
-
-def verify_google_access_token(token: str, client_id: str) -> dict:
-    info_url = f"{TOKENINFO_URL}?access_token={urllib.parse.quote(token)}"
-    req = urllib.request.Request(info_url)
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            idinfo = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        raise ValueError(f"Token verification failed ({e.code}): {body}") from e
-    except Exception as e:
-        raise ValueError(f"Token verification request failed: {e}") from e
-
-    aud = idinfo.get("aud") or idinfo.get("azp")
-    if aud != client_id:
-        raise ValueError(f"Invalid audience: {aud}")
-    email = (idinfo.get("email") or "").strip()
-    if not email:
-        raise ValueError("Google token missing email")
-    return idinfo
 
 
 def _set_user_cookie(response: Response, user_id: str) -> None:
@@ -240,40 +197,9 @@ def set_session(body: SessionRequest, request: Request, response: Response) -> S
     gateway_ready = _llm_gateway_ready()
 
     if credential or access_token:
-        client_id = _google_client_id()
-        if not client_id:
-            raise HTTPException(
-                status_code=500, detail="google_client_id is not configured"
-            )
-        try:
-            if credential:
-                idinfo = verify_google_token(credential, client_id)
-            else:
-                idinfo = verify_google_access_token(access_token, client_id)
-        except ValueError as e:
-            logger.warning("Google login rejected: %s", e)
-            raise HTTPException(status_code=401, detail="Invalid Google credential") from e
-
-        user_id = idinfo["email"].strip()
-        _set_user_cookie(response, user_id)
-        utils.ensure_user_artifacts_dir(user_id)
-        utils.ensure_user_skills_dir(user_id)
-        utils.ensure_user_skills_list(user_id)
-        try:
-            utils.ensure_user_graph_dir(user_id)
-        except Exception:
-            logger.exception("Failed to ensure graph dir for %s", user_id)
-        try:
-            utils.ensure_user_documents_dir(user_id)
-        except Exception:
-            logger.exception("Failed to ensure documents dir for %s", user_id)
-        _kick_graph_job(user_id)
-        logger.info("Google login success: %s (llm_gateway_ready=%s)", user_id, gateway_ready)
-        return _session_response(
-            user_id,
-            name=(idinfo.get("name") or None),
-            picture=(idinfo.get("picture") or None),
-            llm_gateway_ready=gateway_ready,
+        raise HTTPException(
+            status_code=410,
+            detail="Direct Google sign-in was removed; use /api/session/cognito/login",
         )
 
     if local_user_id:
@@ -368,7 +294,10 @@ def patch_session_settings(
 
 
 @router.delete("", status_code=204, response_model=None)
-def clear_session(response: Response) -> None:
+def clear_session(request: Request, response: Response) -> None:
+    uid = get_optional_user_id(request)
+    if uid:
+        cognito_auth.clear(uid)
     response.delete_cookie(key=SESSION_COOKIE, samesite="lax")
 
 
@@ -427,6 +356,66 @@ def _oauth_redirect_uri(request: Request, name: str) -> str:
     )
     scheme = "https" if secure else "http"
     return f"{scheme}://{host}{path}"
+
+
+def _cognito_redirect_uri(request: Request) -> str:
+    return _oauth_redirect_uri(request, "cognito")
+
+
+@router.get("/cognito/login")
+def cognito_login(request: Request) -> RedirectResponse:
+    """Start Google sign-in through the Cognito Hosted UI (Authorization Code + PKCE)."""
+    if not cognito_auth.is_configured():
+        raise HTTPException(status_code=503, detail="Cognito is not configured")
+    return RedirectResponse(
+        cognito_auth.build_login_url(_cognito_redirect_uri(request)), status_code=302
+    )
+
+
+@router.get("/cognito/logout")
+def cognito_logout(request: Request) -> RedirectResponse:
+    """End the Cognito Hosted UI session so the next login can pick another account."""
+    home = _cognito_redirect_uri(request).rsplit("/api/", 1)[0] + "/"
+    if not cognito_auth.is_configured() or is_loopback_request(request):
+        return RedirectResponse("/", status_code=302)
+    return RedirectResponse(cognito_auth.build_logout_url(home), status_code=302)
+
+
+@router.get("/cognito/callback")
+def cognito_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+) -> RedirectResponse:
+    def fail(reason: str) -> RedirectResponse:
+        return RedirectResponse(
+            "/?login_error=" + urllib.parse.quote(reason[:200]), status_code=302
+        )
+
+    if error or not code or not state:
+        return fail(error_description or error or "Login was cancelled")
+    try:
+        claims = cognito_auth.finish_login(state, code)
+    except ValueError as e:
+        logger.warning("Cognito login rejected: %s", e)
+        return fail(str(e))
+
+    user_id = claims["email"].strip().lower()
+    redirect = RedirectResponse("/", status_code=302)
+    _set_user_cookie(redirect, user_id)
+    utils.ensure_user_artifacts_dir(user_id)
+    utils.ensure_user_skills_dir(user_id)
+    utils.ensure_user_skills_list(user_id)
+    for ensure in (utils.ensure_user_graph_dir, utils.ensure_user_documents_dir):
+        try:
+            ensure(user_id)
+        except Exception:
+            logger.exception("Failed to prepare workspace for %s", user_id)
+    _kick_graph_job(user_id)
+    logger.info("Cognito (Google) login success: %s", user_id)
+    return redirect
 
 
 def _register_oauth_mcp_routes(name: str) -> None:

@@ -63,6 +63,8 @@ export interface Message {
 export interface AppConfig {
   projectName: string;
   google_client_id?: string;
+  /** Cognito Hosted UI (Google federation) login is available. */
+  cognito_login?: boolean;
   local_auth_bypass?: boolean;
   is_admin?: boolean;
   skills: string[];

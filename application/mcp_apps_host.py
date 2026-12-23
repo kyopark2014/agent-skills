@@ -78,6 +78,8 @@ _REMOTE_OAUTH_MCPS: dict[str, tuple[str, frozenset[str]]] = {
     "notion-remote": ("notion_auth", NOTION_IFRAME_TOOLS),
 }
 # Servers reached with local AWS credentials / ECS task role (SigV4).
+# use-vault authenticates with the user's Cognito ID token; the runtime no longer
+# signs vault calls with the shared HMAC.
 _IAM_MCPS: dict[str, frozenset[str]] = {
     "use-vault": VAULT_IFRAME_TOOLS,
     "korea-weather": WEATHER_IFRAME_TOOLS,
@@ -610,8 +612,15 @@ async def remote_session(server: str, user_id: str | None):
             url, region = await asyncio.to_thread(_youtube_advisor_endpoint)
         else:
             url, region = await asyncio.to_thread(_use_vault_endpoint)
+        auth = agentcore_sigv4_auth.AgentCoreSigV4Auth(region)
+        if server == "use-vault":
+            from application import cognito_jwt_auth
+
+            # use-vault's runtime is CUSTOM_JWT; iframe / resource calls never go
+            # through the agent tool loop, so attach the user's Cognito ID token here.
+            auth = cognito_jwt_auth.CognitoJwtAuth(user_id=user_id)
         http = create_mcp_http_client(
-            auth=agentcore_sigv4_auth.AgentCoreSigV4Auth(region),
+            auth=auth,
             timeout=None,
         )
         async with http:

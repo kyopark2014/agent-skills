@@ -45,22 +45,6 @@ export const appDataService = {
     }
   },
 
-  async setSession(credential: string) {
-    try {
-      return await api.setSession(credential);
-    } catch (error) {
-      throw sanitizeError(error, "Google login failed.");
-    }
-  },
-
-  async setSessionWithAccessToken(accessToken: string) {
-    try {
-      return await api.setSessionWithAccessToken(accessToken);
-    } catch (error) {
-      throw sanitizeError(error, "Google login failed.");
-    }
-  },
-
   async setLocalSession(userId: string) {
     try {
       return await api.setLocalSession(userId);

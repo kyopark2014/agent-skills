@@ -145,7 +145,15 @@ def update(userId=None, modelName=None, debugMode=None, guardrailEnabled=None, l
 
     if userId is not None:
         # Bind MCP tool identity (vault/wiki actor_id) to this session.
+        # Bare and package imports can be two module objects; keep both in sync.
         identity_tool_interceptor.set_current_user_id(userId)
+        try:
+            from application import identity_tool_interceptor as pkg_identity
+
+            if pkg_identity is not identity_tool_interceptor:
+                pkg_identity.set_current_user_id(userId)
+        except ImportError:
+            pass
         if userId != user_id:
             user_id = userId
             logger.info(f"user_id: {user_id}")
@@ -2479,6 +2487,15 @@ async def create_agent(
     # logger.info(f"mcp_json: {mcp_json}")
 
     server_params = langgraph_agent.load_multiple_mcp_server_parameters(mcp_json)
+
+    # use-vault's runtime is CUSTOM_JWT: authenticate as the signed-in user with
+    # their Cognito ID token. MCP tool listing happens before any model call, so
+    # bind the session user explicitly instead of relying on the interceptor.
+    vault_params = server_params.get("use-vault")
+    if vault_params and vault_params.get("transport") == "http":
+        from application import cognito_jwt_auth
+
+        vault_params["auth"] = cognito_jwt_auth.CognitoJwtAuth(user_id=user_id)
 
     # Pass current user_id to per-user MCP servers via process env
     for server_name in (

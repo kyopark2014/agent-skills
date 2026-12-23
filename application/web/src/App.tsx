@@ -440,39 +440,6 @@ export default function App() {
     setSidebarOpen(true);
   }, [showDesktopSidebar]);
 
-  const handleGoogleCredential = useCallback(
-    async (credential: string) => {
-      setBootError(null);
-      try {
-        const session = await appDataService.setSession(credential);
-        setUserId(session.user_id.trim());
-        setLlmGatewayReady(Boolean(session.llm_gateway_ready));
-        setKnowledgeGraphEnabled(session.knowledge_graph_enabled ?? true);
-        await refreshConfig();
-      } catch (err) {
-        setBootError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [refreshConfig],
-  );
-
-  const handleGoogleAccessToken = useCallback(
-    async (accessToken: string) => {
-      setBootError(null);
-      try {
-        const session =
-          await appDataService.setSessionWithAccessToken(accessToken);
-        setUserId(session.user_id.trim());
-        setLlmGatewayReady(Boolean(session.llm_gateway_ready));
-        setKnowledgeGraphEnabled(session.knowledge_graph_enabled ?? true);
-        await refreshConfig();
-      } catch (err) {
-        setBootError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [refreshConfig],
-  );
-
   const handleLocalUserId = useCallback(
     async (id: string) => {
       setBootError(null);
@@ -496,10 +463,11 @@ export default function App() {
     } catch (err) {
       uiError("logout failed", err);
     }
-    try {
-      window.google?.accounts?.id?.disableAutoSelect();
-    } catch {
-      // GSI may not be loaded yet
+    if (config?.cognito_login) {
+      // Also end the Cognito Hosted UI session (it redirects back to "/"), otherwise
+      // the next sign-in silently reuses the previous Google account.
+      window.location.assign("/api/session/cognito/logout");
+      return;
     }
     tasksBootstrappedForUserRef.current = null;
     creatingTaskRef.current = null;
@@ -966,9 +934,7 @@ export default function App() {
   if (!userId) {
     return (
       <GoogleLoginModal
-        clientId={config?.google_client_id ?? ""}
-        onCredential={handleGoogleCredential}
-        onAccessToken={handleGoogleAccessToken}
+        cognitoLogin={Boolean(config?.cognito_login)}
         onLocalUserId={handleLocalUserId}
         localAuthBypass={Boolean(config?.local_auth_bypass)}
         error={bootError}

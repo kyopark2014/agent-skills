@@ -2382,7 +2382,16 @@ def load_multiple_mcp_server_parameters(mcp_json: dict):
                     "url": config.get("url"),
                     "headers": config.get("headers", {}),
                 }
-                if config.get("auth_type") == "aws_sigv4":
+                if config.get("auth_type") == "cognito_jwt":
+                    try:
+                        from application import cognito_jwt_auth
+                    except ImportError:
+                        import cognito_jwt_auth  # type: ignore
+
+                    connection["auth"] = cognito_jwt_auth.CognitoJwtAuth(
+                        user_id=getattr(chat, "user_id", None)
+                    )
+                elif config.get("auth_type") == "aws_sigv4":
                     connection["auth"] = agentcore_sigv4_auth.AgentCoreSigV4Auth(
                         region=config.get("auth_region", "us-west-2"),
                         service=config.get("auth_service", "bedrock-agentcore"),

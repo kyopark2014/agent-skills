@@ -4,7 +4,7 @@ Sources, per server:
   korea-weather  read from the korea-weather MCP runtime (SigV4, ECS task role)
   youtube-advisor  read from the youtube-advisor MCP runtime (SigV4)
   notion-remote  viewer shipped with this app (application/mcp_app_views/)
-  use-vault      read from the use-vault MCP runtime (SigV4)
+  use-vault      read from the use-vault MCP runtime (Cognito ID token, CUSTOM_JWT)
   excalidraw     read from mcp.excalidraw.com (public Streamable HTTP, no auth)
 """
 
