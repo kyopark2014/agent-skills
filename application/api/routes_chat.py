@@ -151,6 +151,13 @@ def _is_placeholder_tool_id(tool_use_id: Any, tool_name: Any) -> bool:
     return bool(tool_name) and tool_use_id == tool_name
 
 
+def _keep_received_at(existing: dict[str, Any], mapped: dict[str, Any]) -> dict[str, Any]:
+    """A repeated event for the same call keeps the time it was first seen."""
+    if existing.get("receivedAt"):
+        mapped["receivedAt"] = existing["receivedAt"]
+    return mapped
+
+
 def _upsert_tool_event(tool_events: list[dict[str, Any]], mapped: dict[str, Any]) -> None:
     if mapped["type"] == "info":
         data = str(mapped.get("data", ""))
@@ -172,7 +179,7 @@ def _upsert_tool_event(tool_events: list[dict[str, Any]], mapped: dict[str, Any]
                     existing.get("type") == mapped["type"]
                     and existing.get("toolUseId") == tool_use_id
                 ):
-                    tool_events[i] = mapped
+                    tool_events[i] = _keep_received_at(existing, mapped)
                     return
         if mapped["type"] == "tool" and tool_name:
             incoming_placeholder = _is_placeholder_tool_id(tool_use_id, tool_name)
@@ -181,6 +188,7 @@ def _upsert_tool_event(tool_events: list[dict[str, Any]], mapped: dict[str, Any]
                 if existing.get("type") != "tool" or existing.get("tool") != tool_name:
                     continue
                 if _is_placeholder_tool_id(existing.get("toolUseId"), tool_name):
+                    mapped = _keep_received_at(existing, mapped)
                     if incoming_placeholder:
                         tool_events[i] = {**existing, **mapped}
                     else:
@@ -198,6 +206,11 @@ def _track_tool_event(
     """Persist tool events and backfill tool call when only result arrives."""
     events_to_emit = [mapped]
     tool_use_id = mapped.get("toolUseId")
+
+    # Stamp when the server first saw this call/result so the duration shown in
+    # the timeline survives a refresh (events are stored with the message).
+    if mapped["type"] in ("tool", "tool_result") and "receivedAt" not in mapped:
+        mapped["receivedAt"] = int(time.time() * 1000)
 
     if mapped["type"] == "tool":
         tool_meta[tool_use_id] = {
