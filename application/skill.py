@@ -236,9 +236,9 @@ def register_mcp_skills(entries: list[dict]) -> list[str]:
         return []
     skill_manager = skill_managers.get("base")
     if skill_manager is None:
+        # The constructor already scans SKILLS_DIR; a second scan is a no-op rewrite.
         skill_manager = SkillManager(SKILLS_DIR)
         skill_managers["base"] = skill_manager
-        skill_manager.discover_plugin_skills(SKILLS_DIR)
 
     names: list[str] = []
     for item in entries:
@@ -307,9 +307,9 @@ def register_plugin_skills(plugin_name: str):
 def get_skill_info(skill_list: list, mcp_skill_names: list | None = None) -> list:
     skill_manager = skill_managers.get('base')
     if skill_manager is None:
+        # The constructor already scans SKILLS_DIR; a second scan is a no-op rewrite.
         skill_manager = SkillManager(SKILLS_DIR)
         skill_managers['base'] = skill_manager
-        skill_manager.discover_plugin_skills(SKILLS_DIR)
 
     # Merge per-user skill-creator skills from .session_storage/{user}/skills.
     if USER_SKILLS_DIR and os.path.isdir(USER_SKILLS_DIR):
