@@ -1,6 +1,7 @@
 """MCP Apps host helpers: cache ui:// HTML and proxy tool calls for the web UI."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -462,6 +463,9 @@ async def cache_apps_from_adapter(
         logger.warning("MCP adapter has no resource client; skipping Apps cache")
         return 0
 
+    # Group tools by resource URI: several tools usually share one UI (e.g. the three
+    # korea-weather tools all use ui://korea-weather/weather.html), so read each URI once.
+    by_uri: dict[str, list[tuple[Any, dict[str, Any]]]] = {}
     for tool in tools:
         metadata = getattr(tool, "metadata", None) or {}
         uri = extract_ui_resource_uri(metadata)
@@ -475,23 +479,50 @@ async def cache_apps_from_adapter(
             )
             registered += 1
             continue
+        by_uri.setdefault(uri, []).append((tool, metadata))
+
+    if not by_uri:
+        return registered
+
+    async def _read(uri: str) -> Any:
+        return await client.read_resource(uri)
+
+    uris = list(by_uri)
+    # Distinct URIs are read concurrently; wall time is the slowest read, not the sum.
+    results = await asyncio.gather(*(_read(u) for u in uris), return_exceptions=True)
+
+    for uri, contents in zip(uris, results):
+        group = by_uri[uri]
+        if isinstance(contents, BaseException):
+            for tool, _ in group:
+                logger.error("Failed to cache MCP App UI for %s: %s", tool.name, contents)
+            continue
         try:
-            contents = await client.read_resource(uri)
             html, extra = _resource_text_and_meta(contents)
-            if not html:
-                logger.warning("Empty UI resource for %s (%s)", tool.name, uri)
-                continue
-            register_tool_app(
-                tool.name,
-                resource_uri=uri,
-                html=html,
-                mcp_server=fallback_server_name or extract_mcp_server_name(metadata),
-                csp=extra.get("csp"),
-                mime_type=extra.get("mimeType"),
-            )
-            registered += 1
         except Exception as exc:
-            logger.error("Failed to cache MCP App UI for %s: %s", tool.name, exc)
+            for tool, _ in group:
+                logger.error("Failed to cache MCP App UI for %s: %s", tool.name, exc)
+            continue
+        if not html:
+            for tool, _ in group:
+                logger.warning("Empty UI resource for %s (%s)", tool.name, uri)
+            continue
+        for tool, metadata in group:
+            try:
+                register_tool_app(
+                    tool.name,
+                    resource_uri=uri,
+                    html=html,
+                    # The host proxy routes by the MCP *config key* ("canva", "notion-remote",
+                    # "weather"). The server's self-declared name ("Canva MCP Server") is only
+                    # a fallback: it is not unique or stable and the proxy would not know it.
+                    mcp_server=fallback_server_name or extract_mcp_server_name(metadata),
+                    csp=extra.get("csp"),
+                    mime_type=extra.get("mimeType"),
+                )
+                registered += 1
+            except Exception as exc:
+                logger.error("Failed to cache MCP App UI for %s: %s", tool.name, exc)
     return registered
 
 
