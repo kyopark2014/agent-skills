@@ -4574,26 +4574,43 @@ button.config-popover-choice.is-selected {
   color: var(--text-muted);
 }
 
+/* Action label: dim, like the tool name in Claude Code. */
 .tool-timeline-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tool-timeline-detail {
-  flex: 0 1 40%;
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
+}
+
+/* Target (query / URL / command / path): the part that matters, so it is bold. */
+.tool-timeline-target {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Pushes the right-aligned meta (duration, line count) to the edge. */
+.tool-timeline-fill {
+  flex: 1 1 0;
+  min-width: 8px;
+}
+
+.tool-timeline-meta {
+  flex: 0 0 auto;
+  color: var(--text-muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .tool-timeline-line .tool-timeline-chevron {
-  margin-left: auto;
+  flex: 0 0 auto;
 }
 
 .tool-timeline-spinner {
@@ -4694,6 +4711,27 @@ button.config-popover-choice.is-selected {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Summary card rows follow Claude Code: tighter rows, tool target in monospace. */
+.tool-timeline.is-summary .tool-timeline-line {
+  padding: 5px 4px;
+}
+
+.tool-timeline.is-summary .tool-timeline-dot {
+  top: 11px;
+}
+
+.tool-timeline.is-summary .tool-timeline-target {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+/* Narrow screens: drop the meta before it crowds out the target. */
+@media (max-width: 520px) {
+  .tool-timeline-meta {
+    display: none;
+  }
 }
 
 .tool-timeline-wrap {

@@ -46,6 +46,12 @@ export interface ToolEvent {
   data?: string;
   /** MCP Apps UI payload (html + initial tool result). */
   mcpApp?: McpAppPayload;
+  /**
+   * Client-side receive time (ms since epoch), set while streaming only.
+   * Used to show how long a tool call took; not persisted, so it is absent
+   * on messages reloaded from the server.
+   */
+  receivedAt?: number;
 }
 
 export interface Message {
