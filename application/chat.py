@@ -2472,6 +2472,9 @@ async def create_agent(
     await ensure_checkpointer(session_id)
 
     # builtin tools
+    # Reset server mapping whenever tools are rebuilt.
+    mcp_tool_servers.clear()
+
     tools = langgraph_agent.get_builtin_tools()
     logger.info(f"builtin_tools count: {len(tools)}")
 
@@ -2621,6 +2624,7 @@ async def create_agent(
                 logger.info(f"mcp_tool: {tool.name} (from {server_name})")
                 if tool.name not in [t.name for t in tools]:
                     tools.append(tool)
+                    mcp_tool_servers[tool.name] = server_name
                 else:
                     logger.info(f"mcp_tool of {tool.name} already in tools")
 
@@ -2655,6 +2659,13 @@ async def create_agent(
         system_prompt, mcp_servers, skill_list=skill_list
     )
 
+    # Deferred tool loading (opt-in): bind only core tools, load the rest via search_tools.
+    import tool_search
+
+    tools, tool_search_cfg, tool_search_hint = tool_search.apply(tools, mcp_tool_servers)
+    if tool_search_hint:
+        system_prompt = system_prompt + "\n" + tool_search_hint
+
     if not tools:
         logger.warning("No tools available, using general conversation mode")
         return None, None
@@ -2668,6 +2679,7 @@ async def create_agent(
             "thread_id": thread_id,
             "tools": tools,
             "system_prompt": system_prompt,
+            "tool_search": tool_search_cfg,
         },
     }
     
@@ -2681,6 +2693,9 @@ current_id = None
 active_session_id = None
 _cached_tools = None
 _cached_system_prompt = None
+_cached_tool_search = None
+# tool_name -> MCP server name (filled in create_agent; used by tool_search)
+mcp_tool_servers: dict[str, str] = {}
 _compiled_checkpointer = None
 # Parallel MCP startup. Sequential cold start waits on the slowest server last.
 _MCP_INIT_CONCURRENCY = 6
@@ -2788,6 +2803,7 @@ async def _run_langgraph_agent_impl(
 ):
     global app, agent_config, active_mcp_servers, active_skills, current_id, active_session_id
     global _cached_tools, _cached_system_prompt, _compiled_checkpointer
+    global _cached_tool_search
 
     artifacts = []
     references = []
@@ -2822,6 +2838,7 @@ async def _run_langgraph_agent_impl(
                 "thread_id": thread_id,
                 "tools": _cached_tools,
                 "system_prompt": _cached_system_prompt,
+                "tool_search": _cached_tool_search,
             },
         }
         active_session_id = session_id
@@ -2840,6 +2857,7 @@ async def _run_langgraph_agent_impl(
         configurable = (agent_config or {}).get("configurable") or {}
         _cached_tools = configurable.get("tools")
         _cached_system_prompt = configurable.get("system_prompt")
+        _cached_tool_search = configurable.get("tool_search")
         _compiled_checkpointer = checkpointer
 
     if app is None:

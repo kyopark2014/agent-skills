@@ -1,0 +1,183 @@
+"""Unit tests for client-side tool search (tool_search.py)."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import StructuredTool
+
+import tool_search as ts
+
+
+def _tool(name: str, desc: str = "", args: dict | None = None):
+    props = args or {"q": {"type": "string", "description": "query"}}
+
+    def fn(**kwargs) -> str:  # pragma: no cover - never executed
+        return name
+
+    return StructuredTool.from_function(
+        func=fn,
+        name=name,
+        description=desc or f"{name} tool",
+        args_schema={
+            "type": "object",
+            "properties": props,
+        },
+    )
+
+
+def _vault_tools():
+    return [
+        _tool(f"vault_{n}", f"vault {n} note operation")
+        for n in ("read", "write", "append", "delete", "list", "search", "tree", "graph")
+    ]
+
+
+def _build():
+    builtin = [
+        _tool(n)
+        for n in (
+            "execute_code",
+            "bash",
+            "write_file",
+            "read_file",
+            "grep",
+            "get_current_time",
+            "view_image",
+            "upload_file_to_s3",
+            "get_markdown",
+            "get_raw_text",
+            "get_skill_instructions",
+        )
+    ]
+    vault = _vault_tools()
+    wiki = [_tool("wiki_search")] + [_tool(f"wiki_{i}") for i in range(6)]
+    small = [_tool("get_weather"), _tool("get_short_term_forecast")]
+    drive = [_tool(f"drive_{i}") for i in range(8)]
+    servers = {t.name: "use-vault" for t in vault}
+    servers.update({t.name: "knowledge-wiki" for t in wiki})
+    servers.update({t.name: "korea-weather" for t in small})
+    servers.update({t.name: "drive" for t in drive})
+    return builtin + vault + wiki + small + drive, servers
+
+
+def test_partition_rules():
+    tools, servers = _build()
+    core, deferred = ts.partition(tools, servers)
+    core_names = {t.name for t in core}
+    deferred_names = {t.name for t in deferred}
+
+    # always-core builtins stay bound
+    assert {"execute_code", "bash", "grep", "get_skill_instructions"} <= core_names
+    # forced-defer builtins
+    assert {"view_image", "upload_file_to_s3", "get_markdown", "get_raw_text"} <= deferred_names
+    # large server deferred, including its named search tool
+    assert "vault_read" in deferred_names
+    assert "wiki_search" in deferred_names
+    # small server stays core
+    assert {"get_weather", "get_short_term_forecast"} <= core_names
+    # servers that guidance lists by name stay core
+    assert all(f"drive_{i}" in core_names for i in range(8))
+    assert core_names.isdisjoint(deferred_names)
+    assert len(core) + len(deferred) == len(tools)
+
+
+def test_unmapped_tools_default_to_core():
+    t = _tool("some_skill_tool")
+    core, deferred = ts.partition([t], {})
+    assert core == [t] and deferred == []
+
+
+def test_apply_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("TOOL_SEARCH_ENABLED", raising=False)
+    tools, servers = _build()
+    out, cfg, hint = ts.apply(tools, servers)
+    assert out is tools and cfg is None and hint == ""
+
+
+def test_apply_below_threshold(monkeypatch):
+    monkeypatch.setenv("TOOL_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("TOOL_SEARCH_MIN_DEFERRED", "999")
+    tools, servers = _build()
+    out, cfg, hint = ts.apply(tools, servers)
+    assert out is tools and cfg is None and hint == ""
+
+
+def test_apply_active(monkeypatch):
+    monkeypatch.setenv("TOOL_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("TOOL_SEARCH_MIN_DEFERRED", "5")
+    tools, servers = _build()
+    out, cfg, hint = ts.apply(tools, servers)
+
+    names = [t.name for t in out]
+    assert ts.SEARCH_TOOL_NAME in names
+    # ToolNode must be able to execute every original tool
+    assert {t.name for t in tools} <= set(names)
+    assert ts.SEARCH_TOOL_NAME in cfg["core"]
+    assert "vault_read" in cfg["deferred"]
+    assert "## Tool Search" in hint
+    assert "use-vault (8)" in hint
+    # upload_file_to_s3 is deferred, so the hint must tell the model to load it
+    assert "upload_file_to_s3" in hint and "Download URL" in hint
+
+
+def test_search_by_server_and_query(monkeypatch):
+    monkeypatch.setenv("TOOL_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("TOOL_SEARCH_MIN_DEFERRED", "5")
+    tools, servers = _build()
+    out, cfg, _ = ts.apply(tools, servers)
+    search = next(t for t in out if t.name == ts.SEARCH_TOOL_NAME)
+
+    by_server = search.invoke({"server": "use-vault"})
+    assert by_server.startswith(ts.LOADED_MARKER)
+    assert "vault_read" in by_server and "vault_graph" in by_server
+
+    by_query = search.invoke({"query": "append note"})
+    first = by_query.splitlines()[0]
+    assert "vault_append" in first
+
+    none = search.invoke({"query": "zzzz-nothing"})
+    assert none.splitlines()[0].strip() == ts.LOADED_MARKER
+    assert "일치하는 tool이 없습니다" in none
+
+
+def test_discovered_from_history_and_visible_order(monkeypatch):
+    monkeypatch.setenv("TOOL_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("TOOL_SEARCH_MIN_DEFERRED", "5")
+    tools, servers = _build()
+    out, cfg, _ = ts.apply(tools, servers)
+
+    msgs = [
+        HumanMessage(content="hi"),
+        AIMessage(content="", tool_calls=[{"name": "search_tools", "args": {}, "id": "1"}]),
+        ToolMessage(
+            content=f"{ts.LOADED_MARKER} vault_write, vault_read, not_deferred_tool\n- x",
+            tool_call_id="1",
+            name="search_tools",
+        ),
+        # Same text from another tool must not count.
+        ToolMessage(content=f"{ts.LOADED_MARKER} vault_tree", tool_call_id="2", name="bash"),
+    ]
+    found = ts.discovered_from_messages(msgs, cfg["deferred"])
+    assert found == ["vault_write", "vault_read"]
+
+    visible = ts.visible_tools(out, cfg, found)
+    vnames = [t.name for t in visible]
+    assert vnames[-2:] == ["vault_write", "vault_read"]  # appended in discovery order
+    assert "vault_tree" not in vnames and "view_image" not in vnames
+    assert ts.SEARCH_TOOL_NAME in vnames
+
+    # Loading more later only appends: the cached prefix stays stable.
+    more = found + ["vault_tree"]
+    assert [t.name for t in ts.visible_tools(out, cfg, more)][: len(vnames)] == vnames
+
+
+def test_discovered_handles_list_content():
+    msg = ToolMessage(
+        content=[{"type": "text", "text": f"{ts.LOADED_MARKER} vault_read"}],
+        tool_call_id="1",
+        name="search_tools",
+    )
+    assert ts.discovered_from_messages([msg], ["vault_read"]) == ["vault_read"]

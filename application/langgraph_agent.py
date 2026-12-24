@@ -268,6 +268,51 @@ def _wait_for_s3_object(
     raise RuntimeError(f"S3 object not visible after put_object: s3://{bucket}/{key}")
 
 
+def _presign_expires_in(requested: int = _ARTIFACT_PRESIGN_GET_EXPIRES) -> int:
+    """Cap GET expiry by the remaining lifetime of temporary AWS credentials."""
+    expires = max(60, int(requested))
+    try:
+        creds = _s3_client_for_presign()._request_signer._credentials
+        expiry = getattr(creds, "_expiry_time", None)
+        if expiry is None:
+            return expires
+        import datetime as _dt
+
+        if getattr(expiry, "tzinfo", None) is None:
+            expiry = expiry.replace(tzinfo=_dt.timezone.utc)
+        remaining = int((expiry - _dt.datetime.now(_dt.timezone.utc)).total_seconds()) - 30
+        if remaining > 0:
+            expires = min(expires, remaining)
+    except Exception:
+        logger.debug("could not read credential expiry for presign", exc_info=True)
+    return max(60, expires)
+
+
+def _presigned_url_expires_seconds(url: str) -> int | None:
+    """Actual lifetime in seconds of a presigned URL (its X-Amz-Expires), or None."""
+    try:
+        from urllib.parse import parse_qs, urlparse
+
+        values = parse_qs(urlparse(url).query).get("X-Amz-Expires")
+        return int(values[0]) if values else None
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def _format_expires_in(seconds: int) -> str:
+    """Human-readable duration, e.g. '12시간', '17분', '1시간 30분'."""
+    seconds = max(0, int(seconds))
+    hours, rem = divmod(seconds, 3600)
+    minutes = rem // 60
+    if hours and minutes:
+        return f"{hours}시간 {minutes}분"
+    if hours:
+        return f"{hours}시간"
+    if minutes:
+        return f"{minutes}분"
+    return f"{seconds}초"
+
+
 def _presigned_get_url_for_key(
     key: str,
     *,
@@ -282,7 +327,7 @@ def _presigned_get_url_for_key(
         return s3.generate_presigned_url(
             ClientMethod="get_object",
             Params={"Bucket": s3_bucket, "Key": key},
-            ExpiresIn=max(60, int(expires_in)),
+            ExpiresIn=_presign_expires_in(expires_in),
             HttpMethod="GET",
         )
     except Exception:
@@ -1147,7 +1192,10 @@ def upload_file_to_s3(filepath: str) -> str:
 
     Returns:
         Stable View URL (CloudFront; UI rewrites .md/.json/.csv to the in-app
-        viewer) plus a short-lived Download presigned GET URL, or an error.
+        viewer) plus the Download URL (a short-lived presigned GET URL for the
+        file) with an "Expires in" line giving its actual validity, or an error.
+        The validity can be shorter than 12 hours because it is capped by the
+        remaining lifetime of the temporary credentials that signed the URL.
     """
     logger.info(f"###### upload_file_to_s3: {filepath} ######")
     try:
@@ -1163,9 +1211,16 @@ def upload_file_to_s3(filepath: str) -> str:
             )
         download_url = _presigned_get_url_for_key(key)
         if download_url:
-            lines.append(
-                f"Download (expires in {_ARTIFACT_PRESIGN_GET_EXPIRES}s): {download_url}"
-            )
+            lines.append(f"Download: {download_url}")
+            expires_sec = _presigned_url_expires_seconds(download_url)
+            if expires_sec is not None:
+                lines.append(
+                    f"Expires in: {_format_expires_in(expires_sec)} ({expires_sec} seconds)"
+                )
+                lines.append(
+                    "When you tell the user how long the link is valid, use exactly "
+                    "this Expires in value. Do not state a different duration."
+                )
         lines.append(
             "For .md/.json/.csv prefer the View URL in the reply "
             "(in-app viewer). "
@@ -2091,6 +2146,16 @@ async def call_model(state: State, config):
 
     cfg = config.get("configurable") or {}
     tools = cfg.get("tools") 
+    ts_cfg = cfg.get("tool_search")
+    if tools and ts_cfg:
+        # Deferred tool loading: bind core + tools loaded by earlier search_tools calls.
+        import tool_search
+
+        discovered = tool_search.discovered_from_messages(
+            state["messages"], ts_cfg["deferred"]
+        )
+        tools = tool_search.visible_tools(tools, ts_cfg, discovered)
+        logger.info(f"tool_search: bound={len(tools)} discovered={discovered}")
     system = cfg.get("system_prompt") 
     if system is None:
         system = BASE_SYSTEM_PROMPT
