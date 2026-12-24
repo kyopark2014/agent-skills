@@ -6,7 +6,7 @@ trade info
 text_extraction
 filesystem
 memory
-graph memory
+conversation-map
 slack
 notion
 gog
