@@ -35,7 +35,7 @@ export interface McpAppPayload {
 }
 
 export interface ToolEvent {
-  type: "text" | "tool" | "tool_result" | "info";
+  type: "text" | "tool" | "tool_result" | "info" | "context";
   tool?: string;
   /** MCP server name when the tool belongs to a selected MCP server. */
   mcpServer?: string;
@@ -137,9 +137,23 @@ export interface DashboardStats {
   daily_logins: DashboardDailyLogin[];
 }
 
+export interface ContextBreakdown {
+  /** Estimated input tokens (bytes/4) for this model request. */
+  total: number;
+  parts: Record<string, number>;
+  top_tool_results: [string, number][];
+  top_tool_defs: [string, number][];
+  tool_count: number;
+  reported_input?: number | null;
+  cache_read?: number;
+  cache_creation?: number;
+  context_window?: number;
+}
+
 export interface StreamEvent {
-  type: "token" | "text" | "tool" | "tool_result" | "info" | "done" | "error";
+  type: "token" | "text" | "tool" | "tool_result" | "info" | "context" | "done" | "error";
   data?: string;
+  context?: ContextBreakdown;
   content?: string;
   images?: string[];
   tool_events?: ToolEvent[];

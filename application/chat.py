@@ -2905,6 +2905,9 @@ async def _run_langgraph_agent_impl(
                 if isinstance(custom_payload, dict) and custom_payload.get("ping"):
                     if notification_queue is not None and hasattr(notification_queue, "ping"):
                         notification_queue.ping()
+                elif isinstance(custom_payload, dict) and custom_payload.get("context_breakdown"):
+                    if notification_queue is not None and hasattr(notification_queue, "context"):
+                        notification_queue.context(custom_payload["context_breakdown"])
                 continue
             stream = custom_payload
         chunk = stream[0] if isinstance(stream, (list, tuple)) and stream else stream

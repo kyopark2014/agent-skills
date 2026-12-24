@@ -330,6 +330,13 @@ def _consume_queue_item(
         events = [committed] if committed else []
         return "", events
 
+    if mapped["type"] == "context":
+        # Keep only the latest breakdown in the persisted timeline so it
+        # survives refresh and shows after the run ends.
+        tool_events[:] = [e for e in tool_events if e.get("type") != "context"]
+        tool_events.append(mapped)
+        return streamed_text, [mapped]
+
     if mapped["type"] in ("tool", "tool_result", "info"):
         events = []
         if mapped["type"] in ("tool", "tool_result"):
