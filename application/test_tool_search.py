@@ -90,11 +90,30 @@ def test_unmapped_tools_default_to_core():
     assert core == [t] and deferred == []
 
 
-def test_apply_disabled_by_default(monkeypatch):
-    monkeypatch.delenv("TOOL_SEARCH_ENABLED", raising=False)
+def test_apply_off_switch(monkeypatch):
+    monkeypatch.setenv("TOOL_SEARCH_ENABLED", "0")
+    monkeypatch.setenv("TOOL_SEARCH_MIN_DEFERRED", "5")
     tools, servers = _build()
     out, cfg, hint = ts.apply(tools, servers)
     assert out is tools and cfg is None and hint == ""
+
+
+def test_enabled_by_default_but_small_sets_unchanged(monkeypatch):
+    monkeypatch.delenv("TOOL_SEARCH_ENABLED", raising=False)
+    monkeypatch.delenv("TOOL_SEARCH_MIN_DEFERRED", raising=False)
+    assert ts.is_enabled()
+
+    # Few deferred tools (below the default threshold of 15): nothing changes.
+    small = [_tool("execute_code"), _tool("view_image"), _tool("vault_a"), _tool("vault_b")]
+    out, cfg, hint = ts.apply(small, {"vault_a": "use-vault", "vault_b": "use-vault"})
+    assert out is small and cfg is None and hint == ""
+
+    # Many deferred tools: activates without setting any env var.
+    tools, servers = _build()
+    extra = [_tool(f"ct_{i}") for i in range(10)]
+    servers.update({t.name: "clinicaltrial" for t in extra})
+    out, cfg, hint = ts.apply(tools + extra, servers)
+    assert cfg is not None and ts.SEARCH_TOOL_NAME in [t.name for t in out]
 
 
 def test_apply_below_threshold(monkeypatch):

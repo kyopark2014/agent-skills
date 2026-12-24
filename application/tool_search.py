@@ -14,8 +14,9 @@ Design (see tool-search.md):
   ``search_tools`` results), so no graph State change is needed and it works
   with the checkpointer. State holds the uncompacted history, so compaction of
   the model view does not forget loaded tools.
-- Disabled by default: ``TOOL_SEARCH_ENABLED=1`` turns it on. It only activates
-  when enough tools are deferred (``TOOL_SEARCH_MIN_DEFERRED``, default 15).
+- Enabled by default, but it only activates when enough tools are deferred
+  (``TOOL_SEARCH_MIN_DEFERRED``, default 15), so small tool sets are unchanged.
+  ``TOOL_SEARCH_ENABLED=0`` is the off switch.
 """
 
 from __future__ import annotations
@@ -77,11 +78,11 @@ MAX_SERVER_LOAD = 25
 
 
 def is_enabled() -> bool:
-    return os.environ.get("TOOL_SEARCH_ENABLED", "0").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
+    return os.environ.get("TOOL_SEARCH_ENABLED", "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
     )
 
 
