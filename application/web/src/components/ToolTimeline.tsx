@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { ToolEvent } from "../types";
 import {
   bareToolName,
-  countResultLines,
   formatDuration,
   isToolResultError,
   type ToolIconKind,
@@ -75,7 +74,7 @@ function stepLabel(step: TimelineStep): string {
   return step.result ? toDoneLabel(label, isToolResultError(step.result)) : label;
 }
 
-/** Right-aligned meta: "1.2s · 120줄". Duration only exists for live streams. */
+/** Right-aligned meta: "1.2s". */
 function stepMeta(step: TimelineStep): string {
   const parts: string[] = [];
   const start = step.call?.receivedAt;
@@ -83,10 +82,6 @@ function stepMeta(step: TimelineStep): string {
   if (start !== undefined && end !== undefined) {
     const d = formatDuration(end - start);
     if (d) parts.push(d);
-  }
-  if (step.result && !step.result.mcpApp) {
-    const lines = countResultLines(step.result.data);
-    if (lines !== undefined && lines > 0) parts.push(`${lines}줄`);
   }
   return parts.join(" · ");
 }
