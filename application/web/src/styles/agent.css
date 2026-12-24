@@ -4543,6 +4543,14 @@ button.config-popover-choice.is-selected {
   background: #e8a23a;
 }
 
+.tool-timeline-row.is-error .tool-timeline-dot {
+  background: #d14343;
+}
+
+.tool-timeline-row.is-error .tool-timeline-label {
+  color: #d14343;
+}
+
 .tool-timeline-line {
   display: flex;
   align-items: center;

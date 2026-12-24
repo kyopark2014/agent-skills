@@ -4,6 +4,7 @@ import {
   bareToolName,
   countResultLines,
   formatDuration,
+  isToolResultError,
   type ToolIconKind,
   progressForTool,
   serverFromToolName,
@@ -71,7 +72,7 @@ function stepLabel(step: TimelineStep): string {
   if (step.info) return "정보";
   const base = step.call ?? step.result!;
   const label = progressForTool(base);
-  return step.result ? toDoneLabel(label) : label;
+  return step.result ? toDoneLabel(label, isToolResultError(step.result)) : label;
 }
 
 /** Right-aligned meta: "1.2s · 120줄". Duration only exists for live streams. */
@@ -156,7 +157,8 @@ function TimelineRow({ step, live }: { step: TimelineStep; live: boolean }) {
   const base = step.call ?? step.result ?? step.info!;
   const skill = skillNameFromEvent(base);
   const done = Boolean(step.result) || Boolean(step.info);
-  const state = done ? "done" : live ? "pending" : "idle";
+  const failed = isToolResultError(step.result);
+  const state = failed ? "error" : done ? "done" : live ? "pending" : "idle";
   const expandable = Boolean(step.call || step.result || step.info?.data);
   const target = targetForEvent(base);
   const meta = stepMeta(step);

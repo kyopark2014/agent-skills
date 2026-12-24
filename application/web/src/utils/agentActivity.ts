@@ -117,7 +117,13 @@ export function serverFromToolName(tool: string | undefined): string | undefined
 }
 
 /** "…하는 중" progress label → completed label ("파일 읽는 중" → "파일 읽기 완료"). */
-export function toDoneLabel(label: string): string {
+export function toDoneLabel(label: string, failed = false): string {
+  if (failed) {
+    return label
+      .replace(/불러오는 중$/, "불러오기 실패")
+      .replace(/읽는 중$/, "읽기 실패")
+      .replace(/ 중$/, " 실패");
+  }
   return label
     .replace(/불러오는 중$/, "불러오기 완료")
     .replace(/읽는 중$/, "읽기 완료")
@@ -227,6 +233,33 @@ export function targetForEvent(event: ToolEvent): string | undefined {
   const skill = skillNameFromEvent(event);
   if (skill) return skill;
 
+  // Common "what is this call about" keys (weather, places, symbols, ...).
+  const subject = stringField(
+    input,
+    "location",
+    "region",
+    "city",
+    "place",
+    "area",
+    "address",
+    "symbol",
+    "ticker",
+    "name",
+    "title",
+    "topic",
+    "id",
+  );
+  if (subject) return firstLine(subject, 60);
+
+  // Unknown tool: show its first short string argument so the row is not blank.
+  if (input) {
+    for (const value of Object.values(input)) {
+      if (typeof value === "string" && value.trim() && value.length <= 60) {
+        return firstLine(value, 60);
+      }
+    }
+  }
+
   if (event.type === "info" && event.data?.trim()) return firstLine(event.data);
   return undefined;
 }
@@ -246,6 +279,20 @@ export function countResultLines(data: string | undefined): number | undefined {
   const trimmed = data.replace(/\\n/g, "\n").replace(/\s+$/, "");
   if (!trimmed) return undefined;
   return trimmed.split("\n").length;
+}
+
+/**
+ * True when a tool result is an error. Only the start of the text is checked, so a
+ * successful output that merely mentions "Error" later on is not flagged.
+ * Covers "Error: ..." from our tools, "Error executing code", "STDERR"-less
+ * failures such as timeouts, and MCP results flagged `isError`.
+ */
+export function isToolResultError(event: ToolEvent | undefined): boolean {
+  if (!event) return false;
+  const head = (event.data ?? "").trimStart().slice(0, 200);
+  if (/^(Error\b|Error executing|\{\s*"error"\s*:)/i.test(head)) return true;
+  const app = event.mcpApp?.toolResult;
+  return app?.isError === true;
 }
 
 /** `850ms` / `1.2s` / `1분 05초`. */
