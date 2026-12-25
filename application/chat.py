@@ -3199,3 +3199,39 @@ def save_to_memory(query, result):
         logger.info(f"Saved conversation to AgentCore Memory for actor_id={actor_id}")
     except Exception as e:
         logger.error(f"Failed to save conversation to AgentCore Memory: {e}")
+
+
+async def compact_session(runtime_session_id: str) -> dict:
+    """Manual Compact for one task: clear old tool results (no LLM call).
+
+    Binds the task's checkpoint, then records ``tool_clear_through``. Needs an
+    agent already built in this process for the current user/tools; otherwise
+    there is nothing in memory to compact yet.
+    """
+    import langgraph_agent
+
+    global app, agent_config, _compiled_checkpointer
+
+    if not runtime_session_id:
+        return {"before": 0, "after": 0, "cleared": 0}
+    if _cached_tools is None:
+        return {"before": 0, "after": 0, "cleared": 0, "idle": True}
+    await ensure_checkpointer(runtime_session_id)
+    if app is None or _compiled_checkpointer is not checkpointer:
+        app = langgraph_agent.buildChatAgentWithHistory(_cached_tools)
+        _compiled_checkpointer = checkpointer
+    cfg = {
+        "recursion_limit": 500,
+        "configurable": {
+            "thread_id": _thread_scope(runtime_session_id),
+            "tools": _cached_tools,
+            "system_prompt": _cached_system_prompt,
+            "tool_search": _cached_tool_search,
+        },
+    }
+    return await langgraph_agent.request_manual_compact(
+        app,
+        cfg,
+        model_id=getattr(sys.modules[__name__], "model_id", None),
+        model_type=getattr(sys.modules[__name__], "model_type", None),
+    )
