@@ -395,7 +395,7 @@ Web UI에서:
 2. 대화 종료 후 `save_to_memory`로 short-term event 기록 → strategy가 long-term 추출
 3. Agent는 내장 `recall_memory`(retrieve / list / get)로 조회만 수행
 
-관련 코드: [mcp_server_memory.py](./application/mcp_server_memory.py), [mcp_memory.py](./application/mcp_memory.py), [agentcore_memory.py](./application/agentcore_memory.py)
+관련 코드: [memory_tool.py](./application/memory_tool.py), [mcp_memory.py](./application/mcp_memory.py), [agentcore_memory.py](./application/agentcore_memory.py)
 
 워크스페이스 Markdown 메모리(`MEMORY.md`, `memory/*.md`)는 `memory-manager` 스킬과 함께 사용할 수 있습니다.
 
