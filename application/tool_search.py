@@ -50,29 +50,6 @@ ALWAYS_CORE = frozenset(
     }
 )
 
-# Deferred even if their server is small or they are built in.
-FORCE_DEFER = frozenset(
-    {
-        "recall_wiki",
-        "wiki_search",
-        "websearch",
-        "upload_file_to_s3",
-        "view_image",
-        "get_raw_text",
-        "get_rendered_html",
-        "get_markdown",
-        "get_markdown_summary",
-        # Largest AWS docs tool (~1.1k tokens); the model finds it via search_tools.
-        "search_documentation",
-    }
-)
-
-# Servers whose tools are listed by name in system-prompt guidance.
-CORE_ALL_SERVERS = frozenset({"drive", "notion-remote"})
-
-# A server with this many tools or fewer stays fully bound (no search round trip).
-SMALL_SERVER_MAX = 4
-
 DEFAULT_MIN_DEFERRED = 15
 DEFAULT_SEARCH_LIMIT = 8
 MAX_SERVER_LOAD = 25
@@ -99,28 +76,15 @@ def _norm_server(name: str) -> str:
 
 
 def partition(tools: list, tool_servers: dict[str, str]) -> tuple[list, list]:
-    """Split ``tools`` into (core, deferred). Order is preserved."""
-    per_server: dict[str, int] = defaultdict(int)
-    for t in tools:
-        server = tool_servers.get(t.name)
-        if server:
-            per_server[server] += 1
+    """Split ``tools`` into (core, deferred). Order is preserved.
 
+    Only ``ALWAYS_CORE`` tools stay bound. Everything else is deferred, whatever its
+    server, however small the server is, and whether or not it maps to a server.
+    """
     core: list = []
     deferred: list = []
     for t in tools:
-        name = t.name
-        server = tool_servers.get(name)
-        if name in FORCE_DEFER:
-            deferred.append(t)
-        elif name in ALWAYS_CORE:
-            core.append(t)
-        elif not server:
-            # Built-ins, skills and anything unmapped stay bound (safe default).
-            core.append(t)
-        elif _norm_server(server) in CORE_ALL_SERVERS:
-            core.append(t)
-        elif per_server[server] <= SMALL_SERVER_MAX:
+        if t.name in ALWAYS_CORE:
             core.append(t)
         else:
             deferred.append(t)

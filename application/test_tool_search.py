@@ -69,25 +69,29 @@ def test_partition_rules():
     core_names = {t.name for t in core}
     deferred_names = {t.name for t in deferred}
 
-    # always-core builtins stay bound
+    # only ALWAYS_CORE tools stay bound
+    assert core_names <= ts.ALWAYS_CORE
     assert {"execute_code", "bash", "grep", "get_skill_instructions"} <= core_names
-    # forced-defer builtins
+    # everything else is deferred: builtins, large servers, small servers, drive
     assert {"view_image", "upload_file_to_s3", "get_markdown", "get_raw_text"} <= deferred_names
-    # large server deferred, including its named search tool
     assert "vault_read" in deferred_names
     assert "wiki_search" in deferred_names
-    # small server stays core
-    assert {"get_weather", "get_short_term_forecast"} <= core_names
-    # servers that guidance lists by name stay core
-    assert all(f"drive_{i}" in core_names for i in range(8))
+    assert {"get_weather", "get_short_term_forecast"} <= deferred_names
+    assert all(f"drive_{i}" in deferred_names for i in range(8))
     assert core_names.isdisjoint(deferred_names)
     assert len(core) + len(deferred) == len(tools)
 
 
-def test_unmapped_tools_default_to_core():
-    t = _tool("some_skill_tool")
-    core, deferred = ts.partition([t], {})
-    assert core == [t] and deferred == []
+def test_small_server_is_deferred():
+    tools = [_tool("a"), _tool("b")]
+    core, deferred = ts.partition(tools, {"a": "tiny", "b": "tiny"})
+    assert core == [] and [t.name for t in deferred] == ["a", "b"]
+
+
+def test_unmapped_tools_are_deferred_unless_always_core():
+    skill_tool, core_tool = _tool("some_skill_tool"), _tool("bash")
+    core, deferred = ts.partition([skill_tool, core_tool], {})
+    assert core == [core_tool] and deferred == [skill_tool]
 
 
 def test_apply_off_switch(monkeypatch):

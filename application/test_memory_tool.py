@@ -83,5 +83,4 @@ def test_search_documentation_is_not_always_core():
     import tool_search
 
     assert "search_documentation" not in tool_search.ALWAYS_CORE
-    assert "search_documentation" in tool_search.FORCE_DEFER
     assert "recall_memory" in tool_search.ALWAYS_CORE
