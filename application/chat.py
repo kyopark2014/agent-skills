@@ -2352,7 +2352,8 @@ def append_tool_guidance_to_prompt(
 
     if "aws-document" in selected:
         extras.append(
-            "aws와 관련된 내용이 있다면, search_documentation tool을 이용해 필요한 정보를 수집하세요."
+            "aws와 관련된 내용이 있다면, search_documentation tool을 이용해 필요한 정보를 수집하세요. "
+            "목록에 없으면 search_tools(query=\"search_documentation\")로 먼저 불러오세요."
         )
 
     if "use-vault" in selected:

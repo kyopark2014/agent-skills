@@ -69,3 +69,19 @@ def test_get_rejects_record_of_another_actor(monkeypatch):
     out = mcp_memory.recall_memory("get", None, "rec-1", 4, None, "alice@example.com")
     assert out["status"] == "error"
     assert "secret" not in str(out)
+
+
+def test_task_store_drops_removed_memory_mcp():
+    import task_store
+
+    assert task_store._drop_removed_mcp(["tavily", "memory", " Memory ", "websearch"]) == ["tavily", "websearch"]
+    assert task_store._drop_removed_mcp(None) == []
+    assert task_store._drop_removed_mcp(["memory-tool", "graph memory"]) == ["memory-tool", "graph memory"]
+
+
+def test_search_documentation_is_not_always_core():
+    import tool_search
+
+    assert "search_documentation" not in tool_search.ALWAYS_CORE
+    assert "search_documentation" in tool_search.FORCE_DEFER
+    assert "recall_memory" in tool_search.ALWAYS_CORE

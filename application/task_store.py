@@ -11,6 +11,17 @@ import uuid
 from contextlib import contextmanager
 import unicodedata
 from datetime import datetime, timezone
+
+# "memory" is no longer an MCP server (recall_memory is a built-in tool gated by the
+# Memory toggle). Tasks saved before that still list it, so drop it when reading/writing.
+_REMOVED_MCP_SERVERS = {"memory"}
+
+
+def _drop_removed_mcp(names) -> list:
+    return [
+        n for n in (names or [])
+        if not (isinstance(n, str) and n.strip().lower() in _REMOVED_MCP_SERVERS)
+    ]
 from typing import Any, Iterator
 
 from application.task_store_persistence import (
@@ -374,7 +385,7 @@ def _row_to_task(row: sqlite3.Row) -> dict[str, Any]:
         "runtime_session_id": row["runtime_session_id"] or row["id"],
         "model_name": row["model_name"] or DEFAULT_MODEL,
         "skills": json.loads(row["skills_json"] or "[]"),
-        "mcp_servers": json.loads(row["mcp_servers_json"] or "[]"),
+        "mcp_servers": _drop_removed_mcp(json.loads(row["mcp_servers_json"] or "[]")),
         "guardrail_enabled": bool(row["guardrail_enabled"]),
         "llm_gateway_enabled": (
             bool(row["llm_gateway_enabled"]) if "llm_gateway_enabled" in keys else False
@@ -556,7 +567,7 @@ def create_task(
     runtime_session_id = task_id
     now = _now_iso()
     skill_list = list(skills or [])
-    mcp_list = list(mcp_servers or [])
+    mcp_list = _drop_removed_mcp(mcp_servers)
     resolved_model = model_name or DEFAULT_MODEL
     resolved_title = title or "New task"
     with _connect_user(user_id) as conn:
@@ -736,7 +747,7 @@ def update_task(task_id: str, user_id: str, **fields: Any) -> dict[str, Any] | N
 
     if "mcp_servers" in fields and fields["mcp_servers"] is not None:
         sets.append("mcp_servers_json = ?")
-        values.append(json.dumps(fields["mcp_servers"], ensure_ascii=False))
+        values.append(json.dumps(_drop_removed_mcp(fields["mcp_servers"]), ensure_ascii=False))
 
     if not sets:
         return get_task(task_id, user_id)

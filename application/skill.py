@@ -422,7 +422,7 @@ DIAGRAM_STYLE_GUIDANCE = (
 
 MEMORY_RECALL_GUIDANCE = (
     "## Memory\n"
-    "답변 전에 MCP 도구 recall_memory(action=\"retrieve\", query=<사용자 질문>)를 "
+    "답변 전에 recall_memory 도구(action=\"retrieve\", query=<사용자 질문>)를 "
     "1회 이상 호출하세요.\n"
     "execute_code 안에서 recall_memory를 호출하지 마세요 "
     "(execute_code 환경에는 정의되어 있지 않습니다).\n"

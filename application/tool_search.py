@@ -47,7 +47,6 @@ ALWAYS_CORE = frozenset(
         "get_current_time",
         "recall_memory",
         "tavily_web_search",
-        "search_documentation",
     }
 )
 
@@ -63,6 +62,8 @@ FORCE_DEFER = frozenset(
         "get_rendered_html",
         "get_markdown",
         "get_markdown_summary",
+        # Largest AWS docs tool (~1.1k tokens); the model finds it via search_tools.
+        "search_documentation",
     }
 )
 
