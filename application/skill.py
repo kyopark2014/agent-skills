@@ -409,7 +409,7 @@ SKILL_SYSTEM_PROMPT = (
     "5. 최종 결과를 사용자에게 전달한다\n\n"
 )
 
-# Injected only when MCP "memory" is selected (see chat.append_tool_guidance_to_prompt).
+# Injected only when the Settings Memory toggle is on (see chat.append_tool_guidance_to_prompt).
 # Injected when skill "diagram-style" is selected (see chat.append_tool_guidance_to_prompt).
 # Rules and examples live in skills/diagram-style/SKILL.md.
 DIAGRAM_STYLE_GUIDANCE = (

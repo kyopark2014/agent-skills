@@ -110,7 +110,7 @@ flowchart TB
 | Chat (SSE) | `api/routes_chat.py` → `chat.run_agent` | Task별 스트리밍 대화 |
 | Agent | `langgraph_agent` + MCP/Skills | ReAct 루프, checkpoint |
 | 이미지 | `build_human_message_with_files` | 멀티모달 HumanMessage로 이미지 전달 |
-| Memory | Sidebar Memory 토글 + MCP `memory` | AgentCore Memory 저장/조회 |
+| Memory | Sidebar Memory 토글 (내장 `recall_memory` 도구) | AgentCore Memory 저장/조회 |
 
 ## Web UI
 
@@ -141,7 +141,7 @@ flowchart TB
 - **Model** — Bedrock / Mantle 모델 표시명
 - **Skills** — `application/skills.list` 기반 체크리스트
 - **MCP servers** — `application/mcp.list` 기반 체크리스트
-- **Memory** — 켜면 대화 저장 + `memory` MCP 자동 연결
+- **Memory** — 켜면 대화 저장 + 내장 `recall_memory` 도구 등록
 - **Guardrail** — 설정된 경우 Bedrock Guardrail 적용
 
 기본 Skill/MCP는 `config.json`의 `default_skills`, `default_mcp_servers`에 저장되며 Web UI에서 변경할 수 있습니다.
@@ -391,9 +391,9 @@ def summarize_conversation_segment(messages, *, prior_summary="", target_chars=.
 
 Web UI에서:
 
-1. Task의 **Memory** 토글을 켭니다 → `memory_enabled=true`, 필요 시 MCP `memory` 자동 추가
+1. Task의 **Memory** 토글을 켭니다 → `memory_enabled=true`, 내장 `recall_memory` 도구 등록 (MCP 아님)
 2. 대화 종료 후 `save_to_memory`로 short-term event 기록 → strategy가 long-term 추출
-3. Agent는 MCP `recall_memory`(retrieve / list / get)로 조회만 수행
+3. Agent는 내장 `recall_memory`(retrieve / list / get)로 조회만 수행
 
 관련 코드: [mcp_server_memory.py](./application/mcp_server_memory.py), [mcp_memory.py](./application/mcp_memory.py), [agentcore_memory.py](./application/agentcore_memory.py)
 

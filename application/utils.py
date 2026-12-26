@@ -318,6 +318,22 @@ def get_user_settings_path(user_id: str | None) -> str:
     return os.path.join(SESSION_STORAGE_DIR, segment, "settings.json")
 
 
+# Removed MCPs are dropped from saved selections.
+# "memory" is no longer an MCP server: recall_memory is a built-in tool gated by
+# the Settings Memory toggle (memory_enabled), so a saved "memory" selection is dropped.
+_MCP_REMOVED = {"memory"}
+
+
+def _normalize_mcp_list(value: object) -> list[str]:
+    """Normalize a saved MCP selection, dropping removed MCPs."""
+    kept = [
+        item
+        for item in (value if isinstance(value, list) else [])
+        if not (isinstance(item, str) and item.strip().lower() in _MCP_REMOVED)
+    ]
+    return _normalize_string_list(kept)
+
+
 def _normalize_string_list(value: object) -> list[str]:
     """Return a cleaned list of non-empty strings (stable order, no duplicates)."""
     if not isinstance(value, list):
@@ -356,7 +372,7 @@ def load_user_settings(user_id: str | None) -> dict[str, object]:
             if "skills" in raw:
                 settings["skills"] = _normalize_string_list(raw.get("skills"))
             if "mcp_servers" in raw:
-                settings["mcp_servers"] = _normalize_string_list(raw.get("mcp_servers"))
+                settings["mcp_servers"] = _normalize_mcp_list(raw.get("mcp_servers"))
             if "documents_foundation_model_parser_enabled" in raw:
                 settings["documents_foundation_model_parser_enabled"] = bool(
                     raw["documents_foundation_model_parser_enabled"]
@@ -400,7 +416,7 @@ def save_user_settings(user_id: str | None, **updates: object) -> dict[str, obje
         elif key == "skills":
             settings[key] = _normalize_string_list(value)
         elif key == "mcp_servers":
-            settings[key] = _normalize_string_list(value)
+            settings[key] = _normalize_mcp_list(value)
         elif key == "documents_foundation_model_parser_enabled":
             settings[key] = bool(value)
         elif key == "documents_parallel_processing_enabled":
@@ -736,7 +752,7 @@ def get_initial_tool_defaults() -> tuple[list[str], list[str]]:
     """Return initial skill/MCP defaults from favorite_tools.json."""
     favorite_tools = load_favorite_tools()
     default_skills = favorite_tools.get("SKILL") or []
-    default_mcp_servers = favorite_tools.get("MCP") or []
+    default_mcp_servers = _normalize_mcp_list(favorite_tools.get("MCP") or [])
     return default_skills, default_mcp_servers
 
 

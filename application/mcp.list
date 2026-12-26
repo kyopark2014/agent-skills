@@ -5,7 +5,6 @@ aws-document
 trade info
 text_extraction
 filesystem
-memory
 conversation-map
 slack
 notion

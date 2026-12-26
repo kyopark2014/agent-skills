@@ -808,6 +808,8 @@ def get_max_output_tokens(model_id: str = "") -> int:
         return 128000
     if "claude-opus-5" in mid or "claude-5-opus" in mid:
         return 128000
+    if "claude-haiku-5" in mid:
+        return 128000
     if "claude-opus-4-6" in mid or "claude-opus-4-7" in mid:
         return 128000
     if "claude-opus-4-5" in mid:
@@ -2297,7 +2299,7 @@ def append_tool_guidance_to_prompt(
     if "diagram-style" in selected_skills:
         extras.append(skill.DIAGRAM_STYLE_GUIDANCE)
 
-    if "memory" in selected:
+    if memory_enabled:
         extras.append(skill.MEMORY_RECALL_GUIDANCE)
 
     if (
@@ -2476,7 +2478,12 @@ async def create_agent(
     mcp_tool_servers.clear()
 
     tools = langgraph_agent.get_builtin_tools()
-    logger.info(f"builtin_tools count: {len(tools)}")
+    if memory_enabled:
+        # In-process tool (was a stdio MCP server with a slow cold start).
+        import memory_tool
+
+        tools = tools + [memory_tool.recall_memory]
+    logger.info(f"builtin_tools count: {len(tools)} (memory_enabled={memory_enabled})")
 
     skill_list = [str(s).strip() for s in (skill_list or []) if str(s).strip()]
     mcp_servers = expand_mcp_servers_for_skills(
@@ -2504,7 +2511,6 @@ async def create_agent(
 
     # Pass current user_id to per-user MCP servers via process env
     for server_name in (
-        "memory",
         "conversation-map",
     ):
         params = server_params.get(server_name)
@@ -2690,6 +2696,7 @@ agent_config = None
 active_mcp_servers = []
 active_skills = []
 current_id = None
+_active_memory = None
 active_session_id = None
 _cached_tools = None
 _cached_system_prompt = None
@@ -2803,7 +2810,7 @@ async def _run_langgraph_agent_impl(
 ):
     global app, agent_config, active_mcp_servers, active_skills, current_id, active_session_id
     global _cached_tools, _cached_system_prompt, _compiled_checkpointer
-    global _cached_tool_search
+    global _cached_tool_search, _active_memory
 
     artifacts = []
     references = []
@@ -2826,6 +2833,7 @@ async def _run_langgraph_agent_impl(
         and active_mcp_servers == mcp_servers
         and active_skills == skill_list
         and current_id == user_id
+        and _active_memory == memory_enabled
     )
     if cache_hit:
         if app is None or _compiled_checkpointer is not checkpointer:
@@ -2850,6 +2858,7 @@ async def _run_langgraph_agent_impl(
         active_mcp_servers = mcp_servers
         active_skills = skill_list
         current_id = user_id
+        _active_memory = memory_enabled
         active_session_id = session_id
         app, agent_config = await create_agent(
             mcp_servers, skill_list, runtime_session_id=session_id
