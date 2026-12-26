@@ -84,3 +84,13 @@ def test_search_documentation_is_not_always_core():
 
     assert "search_documentation" not in tool_search.ALWAYS_CORE
     assert "recall_memory" in tool_search.ALWAYS_CORE
+
+
+def test_tavily_web_search_is_deferred():
+    import tool_search
+    from langchain_core.tools import StructuredTool
+
+    t = StructuredTool.from_function(lambda **k: "x", name="tavily_web_search", description="d")
+    core, deferred = tool_search.partition([t], {"tavily_web_search": "tavily"})
+    assert core == [] and deferred == [t]
+    assert "tavily_web_search" not in tool_search.ALWAYS_CORE

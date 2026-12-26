@@ -46,7 +46,6 @@ ALWAYS_CORE = frozenset(
         "get_skill_instructions",
         "get_current_time",
         "recall_memory",
-        "tavily_web_search",
     }
 )
 
