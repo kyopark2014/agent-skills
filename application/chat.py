@@ -2392,7 +2392,11 @@ def append_tool_guidance_to_prompt(
     if selected & {"korea-weather", "weather"}:
         extras.append(
             "한국 날씨는 korea-weather MCP의 get_weather 등을 사용하세요. "
-            "상세 규칙은 korea-weather skill을 따르세요. "
+            "상세 규칙은 MCP skill을 "
+            'get_skill_instructions(plugin_name="base", skill_name="korea-weather")로 '
+            "로드하세요. available_skills에 korea-weather:korea-weather가 있으면 "
+            "그 MCP skill을 우선합니다. "
+            "로컬 skills/korea-weather/scripts/get_weather.py나 "
             "Bash/execute_code로 대체하지 마세요."
         )
 

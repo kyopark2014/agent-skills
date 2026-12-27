@@ -539,6 +539,33 @@ def _resolve_skill_name(skill_name: str) -> str:
     return SKILL_ALIASES.get(key, key)
 
 
+def _prefer_mcp_skill_on_collision(skill_name: str, registry: dict) -> str:
+    """If a local skill and an MCP skill share a name, load the MCP skill.
+
+    Collision keys are registered as ``{server}:{name}`` (see _mcp_registry_key).
+    Requesting the local name should follow MCP tools when that server is connected.
+    """
+    key = (skill_name or "").strip()
+    if not key or not registry:
+        return key
+    requested = registry.get(key)
+    origin = (getattr(requested, "origin", "local") or "local") if requested else "local"
+    if requested is not None and str(origin).startswith("mcp:"):
+        return key
+    target_name = getattr(requested, "name", None) or key
+    for reg_key, item in registry.items():
+        item_origin = getattr(item, "origin", "local") or "local"
+        if str(item_origin).startswith("mcp:") and getattr(item, "name", None) == target_name:
+            if requested is None or not str(origin).startswith("mcp:"):
+                logger.info(
+                    "skill collision: preferring MCP %r over %r",
+                    reg_key,
+                    key,
+                )
+                return reg_key
+    return key
+
+
 def _get_or_create_skill_manager(plugin_name: str) -> SkillManager:
     skill_manager = skill_managers.get(plugin_name)
     if skill_manager is not None:
@@ -577,6 +604,13 @@ def get_skill_instructions(plugin_name: str, skill_name: str) -> str:
         logger.info(
             "skill alias resolved: %s -> %s", requested, skill_name
         )
+    base_mgr_for_collision = skill_managers.get("base")
+    if base_mgr_for_collision is not None:
+        preferred = _prefer_mcp_skill_on_collision(
+            skill_name, base_mgr_for_collision.registry
+        )
+        if preferred != skill_name:
+            skill_name = preferred
     # MCP / legacy names are sometimes passed as plugin_name; treat as base.
     if plugin_name != "base" and not os.path.isdir(
         os.path.join(WORKING_DIR, "plugins", plugin_name, "skills")

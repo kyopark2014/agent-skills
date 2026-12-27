@@ -7,6 +7,20 @@ description: 기상청 날씨누리 동네예보·현재날씨와 에어코리�
 
 기상청 날씨누리(weather.go.kr) 행정동 단위 동네예보·현재날씨와 에어코리아 대기질을 조회합니다.
 
+## MCP 우선
+
+`korea-weather` MCP가 연결되어 있으면 Bash/`execute_code` 스크립트 대신 MCP 도구를 사용하세요.
+상세 규칙은 available_skills의 MCP skill 이름을 로드합니다.
+이름이 로컬 skill과 같으면 `korea-weather:korea-weather`를 사용하세요.
+
+| Tool | Purpose |
+| --- | --- |
+| `get_weather` | 기본 조회. `location`(동·구·시) 또는 `region`/`stnid`. MCP Apps 차트 포함. |
+| `get_short_term_forecast` | 기상청 단기예보 종합 + 권역 대표지점 시간별 차트. |
+| `recall_home_location` | 지역명 미지정 시 memory에서 집/거주 주소 조회. |
+
+MCP가 없을 때만 아래 로컬 스크립트 워크플로를 사용합니다.
+
 ## When to Use
 
 - 한국 날씨 / 기온 / 강수 / 습도 / 바람 문의
@@ -56,10 +70,17 @@ else
 fi
 ```
 
-JSON 상세 결과:
+주소 JSON 상세 결과 (`recall_home_location.py` 전용):
 
 ```bash
 python skills/korea-weather/scripts/recall_home_location.py --json
+```
+
+날씨 JSON 상세 결과:
+
+```bash
+python skills/korea-weather/scripts/get_weather.py "서울 서초구 반포3동" --json
+python skills/korea-weather/scripts/get_weather.py --stnid 109 --json
 ```
 
 ### 현재 위치 별칭(스크립트 내부 memory→IP)
@@ -114,6 +135,10 @@ print(result.stdout)
 
 # 지역 지정
 result = subprocess.run(["python", WEATHER, "강남구"], capture_output=True, text=True)
+print(result.stdout)
+
+# 구조화 JSON이 필요할 때만 --json
+result = subprocess.run(["python", WEATHER, "강남구", "--json"], capture_output=True, text=True)
 print(result.stdout)
 
 # stnId

@@ -12,6 +12,7 @@ Location resolution when location is empty / "current location":
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import re
@@ -1052,28 +1053,49 @@ def format_weather_response(
     return "\n".join(lines)
 
 
-def get_korea_weather_info(location: str) -> str:
-    """Look up Korean weather by location name (digital forecast + current + air quality)."""
-    raw = (location or "").strip()
+def collect_korea_weather(location: str = "", stnid: int | None = None) -> dict:
+    """Fetch dong-level weather and return a structured payload.
+
+    On hard failures returns {"ok": False, "error": "..."}.
+    """
+    if stnid is not None:
+        mapped = STNID_TO_LOCATION.get(stnid)
+        if not mapped:
+            return {
+                "ok": False,
+                "error": (
+                    f"지원하지 않는 stnId입니다: {stnid}. "
+                    "예: 109(서울·인천·경기), 159(부산·울산·경남), 184(제주)"
+                ),
+                "code": "INVALID_STNID",
+            }
+        raw = mapped
+    else:
+        raw = (location or "").strip()
+
     resolve_note = None
 
     if _is_current_location_request(raw):
         loc, note = resolve_auto_location()
         if not loc:
-            return note  # ASK_USER_FOR_LOCATION
+            return {"ok": False, "error": note, "code": "LOCATION_NEEDED"}
         resolve_note = note
         location_for_search = loc.get("resolved_query") or loc.get("name") or ""
     else:
         location_for_search = raw or "서울"
         loc = search_location(location_for_search)
         if not loc:
-            return (
-                f"'{location_for_search}'에 대한 지역을 찾을 수 없습니다. "
-                "예: 서울, 부산, 서울 서초구 반포3동, 강남구 등"
-            )
+            return {
+                "ok": False,
+                "error": (
+                    f"'{location_for_search}'에 대한 지역을 찾을 수 없습니다. "
+                    "예: 서울, 부산, 서울 서초구 반포3동, 강남구 등"
+                ),
+                "code": "LOCATION_NOT_FOUND",
+            }
 
     logger.info(
-        f"get_korea_weather_info: input={raw!r}, "
+        f"collect_korea_weather: input={raw!r}, "
         f"dongCode={loc['dongCode']}, name={loc['name']}, via={loc.get('resolved_via')}"
     )
 
@@ -1104,9 +1126,9 @@ def get_korea_weather_info(location: str) -> str:
     if df_html:
         forecast = parse_digital_forecast(df_html)
 
-    stnid = _guess_stnid(loc.get("address") or location_for_search)
-    if stnid:
-        st_html = fetch_page(SHORT_TERM_URL, {"stnId": stnid})
+    guessed = _guess_stnid(loc.get("address") or location_for_search)
+    if guessed:
+        st_html = fetch_page(SHORT_TERM_URL, {"stnId": guessed})
         if st_html:
             regional = parse_short_term_summary(st_html)
 
@@ -1117,11 +1139,44 @@ def get_korea_weather_info(location: str) -> str:
             air = parse_airkorea(air_html, air_region)
 
     if not current and not forecast.get("daily"):
-        return "날씨 정보를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요."
+        return {
+            "ok": False,
+            "error": "날씨 정보를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+            "code": "FETCH_FAILED",
+        }
 
-    return format_weather_response(
+    summary = format_weather_response(
         loc, current, forecast, air, regional, resolve_note=resolve_note
     )
+    return {
+        "ok": True,
+        "summary": summary,
+        "resolve_note": resolve_note,
+        "location": {
+            "name": loc.get("name"),
+            "address": loc.get("address"),
+            "dongCode": loc.get("dongCode"),
+            "lat": loc.get("lat"),
+            "lon": loc.get("lon"),
+            "page_url": dong_page_url(loc),
+            "resolved_via": loc.get("resolved_via"),
+        },
+        "current": current,
+        "daily": (forecast or {}).get("daily") or [],
+        "hourly": (forecast or {}).get("hourly") or [],
+        "air": air,
+        "regional": regional,
+        "stnid": guessed or stnid,
+        "source_url": dong_page_url(loc),
+    }
+
+
+def get_korea_weather_info(location: str) -> str:
+    """Look up Korean weather by location name (digital forecast + current + air quality)."""
+    payload = collect_korea_weather(location=location)
+    if not payload.get("ok"):
+        return str(payload.get("error") or "날씨 조회 실패")
+    return str(payload.get("summary") or "")
 
 
 def _guess_stnid(location: str) -> int | None:
@@ -1151,13 +1206,10 @@ def get_korea_weather_by_stnid(stnid: int) -> str:
            143=Daegu·Gyeongbuk, 159=Busan·Ulsan·Gyeongnam, 184=Jeju
     """
     logger.info(f"get_korea_weather_by_stnid --> stnid: {stnid}")
-    location = STNID_TO_LOCATION.get(stnid)
-    if not location:
-        return (
-            f"지원하지 않는 stnId입니다: {stnid}. "
-            "예: 109(서울·인천·경기), 159(부산·울산·경남), 184(제주)"
-        )
-    return get_korea_weather_info(location)
+    payload = collect_korea_weather(stnid=stnid)
+    if not payload.get("ok"):
+        return str(payload.get("error") or "날씨 조회 실패")
+    return str(payload.get("summary") or "")
 
 
 def main() -> int:
@@ -1182,19 +1234,25 @@ def main() -> int:
             "109=서울·인천·경기, 159=부산·울산·경남, 184=제주, ..."
         ),
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print structured JSON (location/current/daily/hourly/air/summary)",
+    )
     args = parser.parse_args()
 
-    if args.stnid is not None:
-        if args.stnid not in STNID_TO_LOCATION:
-            print(
-                f"지원하지 않는 stnId입니다: {args.stnid}. "
-                "예: 109(서울·인천·경기), 159(부산·울산·경남), 184(제주)",
-                file=sys.stderr,
-            )
-            return 1
-        print(get_korea_weather_by_stnid(args.stnid))
+    payload = collect_korea_weather(location=args.location or "", stnid=args.stnid)
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0 if payload.get("ok") else 1
+
+    if args.stnid is not None and payload.get("code") == "INVALID_STNID":
+        print(payload.get("error") or "지원하지 않는 stnId입니다.", file=sys.stderr)
+        return 1
+    if payload.get("ok"):
+        print(payload.get("summary") or "")
     else:
-        print(get_korea_weather_info(args.location or ""))
+        print(payload.get("error") or "날씨 조회 실패")
     return 0
 
 
