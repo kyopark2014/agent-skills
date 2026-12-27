@@ -483,6 +483,14 @@ curl -s -X POST http://127.0.0.1:9000/ \
 | 구현 예제 1, 2 | mock으로 실행 확인 |
 | 구현 예제 3 (`ecs_agent.py`) | 로컬에서 실제 ECS 조회와 API key 거부(401) 확인. Ops Agent 등록은 시험하지 않음 |
 
+## 실행 결과
+
+아래와 같이 ask_ops_agent을 통해 A2A로 AWS Ops Agent를 호출할 수 있습니다.
+
+<img width="854" height="629" alt="image" src="https://github.com/user-attachments/assets/0e3c5c7c-9cd0-4880-a664-21a903f5ecd5" />
+
+
+
 ## 참고
 
 - [Ops Agent A2A server](https://docs.aws.amazon.com/devopsagent/latest/userguide/connecting-to-devops-agent-remote-servers-integrating-with-the-devops-agent-a2a-server.html)
