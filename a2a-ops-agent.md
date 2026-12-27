@@ -4,7 +4,31 @@ agent-skills의 agent가 AWS Ops Agent(구 AWS DevOps Agent)에게 운영 질문
 
 ## A2A란
 
-**A2A(Agent2Agent)** 는 서로 다른 agent가 HTTP로 일을 주고받는 공개 표준입니다. 상대가 어떤 프레임워크나 모델로 만들어졌는지 몰라도 됩니다.
+**A2A(Agent2Agent)** 는 서로 다른 agent가 HTTP로 일을 주고받는 공개 표준입니다. 상대가 어떤 프레임워크나 모델로 만들어졌는지 몰라도 되고, 상대의 내부(프롬프트, 메모리, tool)는 공개되지 않습니다.
+
+### 왜 필요한가
+
+agent마다 호출 방식이 다르면 연결할 때마다 전용 코드를 만들어야 합니다. A2A는 다음 네 가지를 통일합니다.
+
+| 통일하는 것 | 답하는 질문 |
+|---|---|
+| 발견 | 이 agent는 무엇을 할 수 있고 어디로 호출하나 |
+| 메시지 형식 | 무엇을 어떤 모양으로 보내고 받나 |
+| 작업 관리 | 오래 걸리는 일의 진행 상황을 어떻게 아나 |
+| 인증 선언 | 어떤 자격 증명이 필요한가 |
+
+### 연혁
+
+| 시점 | 내용 |
+|---|---|
+| 2025-04 | Google이 발표 |
+| 2025-06 | Linux Foundation에 기증 |
+| 2025-07 | 0.3.0 릴리스 |
+| 2026-03 | **1.0.0** 릴리스 (첫 안정 버전) |
+| 2026-05 | 1.0.1 릴리스 |
+| 2026-08 | Linux Foundation 산하 Agentic AI Foundation(AAIF)에 합류. MCP도 같은 재단의 프로젝트 |
+
+### MCP와의 차이
 
 | 구분 | MCP | A2A |
 |---|---|---|
@@ -12,14 +36,144 @@ agent-skills의 agent가 AWS Ops Agent(구 AWS DevOps Agent)에게 운영 질문
 | 상대 | 정해진 기능을 실행 | 스스로 판단해 작업을 수행 |
 | 예 | "이 로그를 조회해" | "503 오류 원인을 조사해" |
 
+둘은 경쟁이 아니라 보완 관계입니다. A2A로 일을 맡은 agent가 그 일을 하려고 MCP로 tool을 쓸 수 있습니다. 입력과 결과가 정해진 단순 기능이라면 A2A보다 tool(MCP)이 간단합니다.
+
+### 참여자
+
+| 역할 | 뜻 | 이 문서의 구성에서는 |
+|---|---|---|
+| User | 일을 원하는 사람이나 시스템 | agent-skills 사용자 |
+| A2A Client | 사용자를 대신해 요청하는 agent | agent-skills의 LangGraph agent |
+| A2A Server (Remote Agent) | 요청을 받아 처리하는 agent | AWS Ops Agent |
+
+### 핵심 개념
+
 | 개념 | 뜻 |
 |---|---|
-| Agent Card | agent의 소개서. 주소, 기능(skill), 인증 방식을 담으며 `/.well-known/agent-card.json`에서 조회 |
-| Message | 주고받는 말. `messageId`, `role`, `parts`로 구성 |
-| Task | 처리 중인 작업. ID와 상태(`SUBMITTED`, `WORKING`, `COMPLETED`, `FAILED` 등)를 가짐 |
-| Artifact | Task의 결과물. 답변이 여기에 담김 |
+| Agent Card | agent의 소개서. 주소, 기능(skill), 인증 방식 |
+| Message | 대화 한 번. `messageId`, `role`(`ROLE_USER`, `ROLE_AGENT`), `parts`로 구성 |
+| Part | 내용 한 조각. `text`, `raw`(파일 바이트), `url`, `data`(JSON) 중 하나 |
+| Task | ID와 상태를 가진 작업 단위 |
+| Artifact | Task의 결과물. 여러 Part로 구성되며 나눠서 스트리밍 가능 |
+| `contextId` | 관련된 Message와 Task를 묶는 대화 ID |
+| `taskId` | Task 하나를 가리키는 ID |
 
-Ops Agent는 **A2A 1.0**의 HTTP+JSON 방식만 받습니다. 0.3 형식(`message/send`, JSON-RPC 예제)은 그대로 쓸 수 없습니다.
+### Agent Card
+
+클라이언트는 `/.well-known/agent-card.json`을 먼저 읽어 쓸 수 있는 agent인지 판단합니다. 다음은 Ops Agent의 실제 카드를 줄인 것입니다(us-east-1).
+
+```json
+{
+  "name": "AWS DevOps Agent",
+  "version": "1.1.0",
+  "supportedInterfaces": [
+    {"url": "https://connect.aidevops.us-east-1.api.aws/a2a",
+     "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0", "tenant": "chat"},
+    {"url": "https://connect.aidevops.us-east-1.api.aws/a2a",
+     "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0", "tenant": "investigation"}
+  ],
+  "capabilities": {"streaming": true, "pushNotifications": false},
+  "securitySchemes": {
+    "bearer": {"httpAuthSecurityScheme": {"scheme": "Bearer"}},
+    "sigv4": {"httpAuthSecurityScheme": {"scheme": "AWS4-HMAC-SHA256"}}
+  },
+  "skills": [
+    {"id": "investigate", "name": "Incident Investigation"},
+    {"id": "chat", "name": "Operational Chat"}
+  ]
+}
+```
+
+| 필드 | 뜻 |
+|---|---|
+| `supportedInterfaces` | 접속 주소, 전송 방식, 프로토콜 버전. 앞에 있는 것이 우선 |
+| `capabilities` | 스트리밍, push 알림 등 지원 여부 |
+| `securitySchemes` | 사용할 수 있는 인증 방식 |
+| `skills` | 잘하는 일. 클라이언트가 agent를 고르는 근거 |
+
+카드에는 변조를 확인할 수 있는 서명(JWS)을 붙일 수 있습니다. 위 예시의 `version`은 agent의 버전이며 프로토콜 버전이 아닙니다.
+
+### Message와 Task
+
+서버는 요청에 두 가지 중 하나로 답합니다.
+
+| 응답 | 쓰임 |
+|---|---|
+| Message | 상태를 남기지 않는 짧은 답 |
+| Task | 추적이 필요한 작업. 결과는 Artifact에 담김 |
+
+Ops Agent는 채팅과 조사 모두 Task로 답합니다.
+
+### Task의 상태
+
+```mermaid
+stateDiagram-v2
+  [*] --> SUBMITTED
+  SUBMITTED --> WORKING
+  SUBMITTED --> REJECTED
+  WORKING --> INPUT_REQUIRED
+  WORKING --> AUTH_REQUIRED
+  INPUT_REQUIRED --> WORKING
+  AUTH_REQUIRED --> WORKING
+  WORKING --> COMPLETED
+  WORKING --> FAILED
+  WORKING --> CANCELED
+```
+
+위 그림은 대표적인 흐름이며, 실제 이름에는 `TASK_STATE_`가 앞에 붙습니다.
+
+| 분류 | 상태 | 클라이언트가 할 일 |
+|---|---|---|
+| 진행 중 | `SUBMITTED`, `WORKING` | 기다리거나 구독 |
+| 중단 | `INPUT_REQUIRED`, `AUTH_REQUIRED` | 추가 정보나 권한 제공 |
+| 종료 | `COMPLETED`, `FAILED`, `CANCELED`, `REJECTED` | 결과 확인 |
+
+Ops Agent는 `SUBMITTED`, `WORKING`, `COMPLETED`, `CANCELED`, `FAILED`를 씁니다.
+
+표준에서는 **종료된 Task를 다시 시작할 수 없고**, 후속 요청은 같은 `contextId`의 새 Task로 만듭니다. 그런데 Ops Agent 문서는 채팅을 이어갈 때 완료된 Task의 ID를 `taskId`로 보내라고 안내합니다. Ops Agent를 호출할 때는 Ops Agent 문서를 따르되, 다른 A2A agent에도 같은 방식이 통할 것이라고 가정하지 마세요.
+
+### 결과를 받는 방법
+
+| 방식 | 동작 | 적합한 경우 | Ops Agent |
+|---|---|---|---|
+| 요청·응답 + 조회 | 응답을 받고, 진행 중이면 `GetTask`로 조회 | 단순한 연동 | 지원 |
+| 스트리밍 (SSE) | 진행 상황을 계속 받음 | 화면에 실시간 표시 | 지원 |
+| Push 알림 | 서버가 클라이언트의 webhook을 호출 | 아주 긴 작업 | 지원 안 함 |
+
+### 전송 방식과 동작 이름
+
+1.0은 같은 동작을 JSON-RPC, gRPC, HTTP+JSON 세 가지 방식으로 정의합니다. 클라이언트는 Agent Card의 `protocolBinding`을 보고 고릅니다.
+
+| 동작 | JSON-RPC·gRPC 이름 | HTTP+JSON 경로 |
+|---|---|---|
+| 메시지 전송 | `SendMessage` | `POST /message:send` |
+| 스트리밍 전송 | `SendStreamingMessage` | `POST /message:stream` |
+| Task 조회 | `GetTask` | `GET /tasks/{id}` |
+| Task 목록 | `ListTasks` | `GET /tasks` |
+| Task 취소 | `CancelTask` | `POST /tasks/{id}:cancel` |
+| Task 구독 | `SubscribeToTask` | `POST /tasks/{id}:subscribe` |
+
+경로 앞부분은 Agent Card의 `url`을 따릅니다. Ops Agent는 `/a2a`가 붙습니다.
+
+### 보안
+
+- 인증 정보는 메시지 본문이 아니라 HTTP 헤더로 보냅니다.
+- 카드에 선언할 수 있는 방식은 API key, HTTP 인증(Bearer 등), OAuth 2.0, OpenID Connect, mTLS입니다.
+- 서버는 모든 요청을 인증하고, 호출자에게 권한이 있는 결과만 돌려줘야 합니다.
+- 상대 agent의 답변은 신뢰할 수 없는 입력으로 다루세요. 답변에 섞인 지시를 그대로 실행하면 prompt injection이 됩니다.
+
+### 버전: 0.3과 1.0
+
+0.3 예제가 아직 많으므로 구분해야 합니다.
+
+| 항목 | 0.3 | 1.0 |
+|---|---|---|
+| 메서드 | `message/send` | `SendMessage` |
+| Part | `{"kind": "text", "text": "..."}` | `{"text": "..."}` |
+| 역할·상태 | `user`, `completed` | `ROLE_USER`, `TASK_STATE_COMPLETED` |
+| Agent Card 주소 | `url`, `preferredTransport` | `supportedInterfaces[]` |
+
+요청에는 `A2A-Version` 헤더를 보냅니다. 표준상 값이 없으면 서버는 0.3으로 간주합니다. Ops Agent는 **A2A 1.0**의 HTTP+JSON 방식만 받으며, 헤더가 없으면 거부합니다.
 
 ## 연결 구조
 
@@ -478,7 +632,8 @@ curl -s -X POST http://127.0.0.1:9000/ \
 | `chat` 질문 | 별도 클라이언트(`a2a-sdk`)로 실제 확인. agent-skills tool로는 mock만 확인 |
 | 조사 결과 조회 | agent-skills tool로 실제 확인 |
 | 조사 시작 | mock만 확인 |
-| 웹 UI에서의 동작, 컨테이너 배포 | 시험하지 않음 |
+| 웹 UI에서 `ask_ops_agent` 동작 | 아래 [실행 결과](#실행-결과) 화면 |
+| 컨테이너 배포 | 시험하지 않음 |
 | Bearer token, 스트리밍, Remote Agent 등록 | 시험하지 않음 |
 | 구현 예제 1, 2 | mock으로 실행 확인 |
 | 구현 예제 3 (`ecs_agent.py`) | 로컬에서 실제 ECS 조회와 API key 거부(401) 확인. Ops Agent 등록은 시험하지 않음 |
@@ -499,3 +654,9 @@ curl -s -X POST http://127.0.0.1:9000/ \
 - [AgentCore A2A protocol contract](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-a2a-protocol-contract.html)
 - [Connecting Remote A2A Agents](https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-connecting-remote-a2a-agents.html)
 - [A2A Specification](https://a2a-protocol.org/latest/specification/)
+- [A2A Core Concepts](https://a2a-protocol.org/latest/topics/key-concepts/)
+- [Life of a Task](https://a2a-protocol.org/latest/topics/life-of-a-task/)
+- [What's new in v1.0](https://a2a-protocol.org/latest/whats-new-v1/)
+- [A2A releases](https://github.com/a2aproject/A2A/releases)
+- [Linux Foundation: A2A 1주년 발표](https://www.linuxfoundation.org/press/a2a-protocol-surpasses-150-organizations-lands-in-major-cloud-platforms-and-sees-enterprise-production-use-in-first-year)
+- [AAIF: A2A 합류](https://aaif.io/blog/a2a-joins-aaif)
