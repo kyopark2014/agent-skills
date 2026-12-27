@@ -514,7 +514,8 @@ def load_config(mcp_type):
             return {
                 "mcpServers": {
                     "outlook": {
-                        "command": f"{workingDir}/outlook-mac/outlook_mcp.py",
+                        "command": sys.executable or "python",
+                        "args": [f"{workingDir}/outlook-mac/outlook_mcp.py"],
                         "env":{
                             "USER_EMAIL":OUTLOOK_MCP_USER_EMAIL,
                             "OUTLOOK_MCP_LOG_LEVEL":"INFO"
