@@ -1342,11 +1342,13 @@ def bash(command: str) -> str:
 def get_builtin_tools() -> list:
     """Return the list of built-in tools for the skill-aware agent."""
     from web_fetch_tools import WEB_FETCH_TOOLS  # always attached (in-process)
+    from ops_agent_tool import get_ops_agent_tools  # empty unless configured
 
+    extra = list(WEB_FETCH_TOOLS) + get_ops_agent_tools()
     if sharing_url:
-        return [execute_code, write_file, read_file, grep, bash, upload_file_to_s3, get_current_time] + list(WEB_FETCH_TOOLS)
+        return [execute_code, write_file, read_file, grep, bash, upload_file_to_s3, get_current_time] + extra
     else:
-        return [execute_code, write_file, read_file, grep, bash, get_current_time] + list(WEB_FETCH_TOOLS)
+        return [execute_code, write_file, read_file, grep, bash, get_current_time] + extra
 
 def _assistant_text_content(msg: AIMessage) -> str:
     content = msg.content
