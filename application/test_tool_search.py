@@ -1,11 +1,15 @@
 """Unit tests for client-side tool search (tool_search.py)."""
 
+import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+import boto3
+import pytest
+from langchain_aws import ChatBedrock, ChatBedrockConverse
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
 import tool_search as ts
@@ -204,3 +208,104 @@ def test_discovered_handles_list_content():
         name="search_tools",
     )
     assert ts.discovered_from_messages([msg], ["vault_read"]) == ["vault_read"]
+
+
+@pytest.mark.parametrize("query", ["날씨", "날씨를", "서울 날씨 알려줘", "weather를"])
+def test_korean_query_matches_description(query):
+    tool = _tool("get_weather", "도시의 날씨를 조회합니다. Get weather.")
+    assert ts._score(tool, "korea-weather", ts._tokens(query)) > 0
+
+
+def test_korean_compound_and_unrelated_words():
+    tool = _tool("get_forecast", "기상청 단기예보를 조회합니다.")
+    assert ts._score(tool, "korea-weather", ts._tokens("예보")) > 0
+    assert ts._score(tool, "korea-weather", ts._tokens("주식 가격")) == 0
+
+
+class _Captured(Exception):
+    pass
+
+
+def _capturing_client():
+    """Real Bedrock client with dummy credentials that records instead of sending."""
+    client = boto3.client(
+        "bedrock-runtime",
+        region_name="us-west-2",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+
+    def capture(**kwargs):
+        raise _Captured(kwargs)
+
+    for method in ("converse", "invoke_model", "invoke_model_with_response_stream"):
+        setattr(client, method, capture)
+    return client
+
+
+CACHE = {"type": "ephemeral", "ttl": "1h"}
+
+
+def _send(cls, bound_tools, messages):
+    """The request that LangChain would send to Bedrock."""
+    model = cls(
+        model_id="us.anthropic.claude-sonnet-5",
+        region_name="us-west-2",
+        client=_capturing_client(),
+    )
+    with pytest.raises(_Captured) as e:
+        model.bind_tools(bound_tools).bind(cache_control=CACHE).invoke(messages)
+    return e.value.args[0]
+
+
+def _search_round(content):
+    return [
+        HumanMessage(content="hi"),
+        AIMessage(content="", tool_calls=[{"name": "search_tools", "args": {}, "id": "toolu_1"}]),
+        ToolMessage(content=content, tool_call_id="toolu_1", name="search_tools"),
+    ]
+
+
+def test_converse_cache_breakpoint_reaches_the_request():
+    tools, _ = _build()
+    cfg = {"core": ["execute_code", "bash", "grep"]}
+    visible = ts.visible_tools(tools, cfg, ["vault_read"])
+    marked = ts.with_cache_breakpoint(visible, cfg, CACHE)
+    request = _send(
+        ChatBedrockConverse, marked, [SystemMessage(content="sys"), HumanMessage(content="hi")]
+    )
+
+    sent = request["toolConfig"]["tools"]
+    assert sent[2] == {"cachePoint": {"type": "default", "ttl": "1h"}}
+    assert len(sent) == 5  # the library adds no second tools cache point
+    assert request["system"][-1] == sent[2]
+
+
+def test_native_tool_search_request():
+    tools, _ = _build()
+    cfg = {"core": ["execute_code", "bash"], "deferred": ["vault_read", "vault_tree"]}
+    selected = [t for t in tools if t.name in cfg["core"] + cfg["deferred"]]
+    history = _search_round(f"{ts.LOADED_MARKER} vault_read, deselected_tool\n- x")
+    view = ts.as_tool_references(history, history, cfg)
+    request = _send(ChatBedrock, ts.native_tools(selected + selected, cfg, CACHE), view)
+    body = json.loads(request["body"])
+
+    assert [(t["name"], t.get("defer_loading"), t.get("cache_control")) for t in body["tools"]] == [
+        ("execute_code", None, None),
+        ("bash", None, CACHE),
+        ("vault_read", True, None),
+        ("vault_tree", True, None),
+    ]
+    result = body["messages"][-1]["content"][0]
+    assert result["content"] == [{"type": "tool_reference", "tool_name": "vault_read"}]
+    assert isinstance(history[-1].content, str)  # State keeps the text form
+
+
+def test_tool_references_survive_cleared_result_and_skip_empty_search():
+    cfg = {"deferred": ["vault_read"]}
+    history = _search_round(f"{ts.LOADED_MARKER} vault_read")
+    cleared = [*history[:2], ToolMessage(content="[tool result cleared]", tool_call_id="toolu_1")]
+    assert ts.as_tool_references(cleared, history, cfg)[-1].content[0]["tool_name"] == "vault_read"
+
+    empty = _search_round(f"{ts.LOADED_MARKER} \nnothing matched")
+    assert ts.as_tool_references(empty, empty, cfg)[-1].content == empty[-1].content

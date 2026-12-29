@@ -6,7 +6,11 @@ module keeps a small *core* set bound all the time and exposes the rest through
 a ``search_tools`` tool. A tool the model finds is bound from the next model
 call on.
 
-Design (see tool-search.md):
+On Bedrock InvokeModel with Claude, the API's own deferred loading is used
+instead (``native_tools`` / ``as_tool_references``): the tools array never
+changes, so loading a tool keeps the prompt cache.
+
+Design (see tool-search.md), for the other model paths:
 - Execution is unchanged: ``ToolNode`` still holds *every* tool, so a call to a
   deferred tool never fails even if the model skipped the search.
 - Only the set passed to ``bind_tools`` shrinks (``visible_tools``).
@@ -91,7 +95,21 @@ def partition(tools: list, tool_servers: dict[str, str]) -> tuple[list, list]:
 
 
 def _tokens(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9가-힣]+", (text or "").lower())
+    # Latin and Hangul are split apart so that "s3에" yields "s3".
+    return re.findall(r"[a-z0-9]+|[가-힣]+", (text or "").lower())
+
+
+def _in_description(q: str, desc_tokens: set[str]) -> bool:
+    """Exact word match; Hangul words also match on their first two syllables.
+
+    Korean attaches particles and endings to the end of a word ("날씨를") and
+    builds compounds ("단기예보"), so whole-word matching misses most queries.
+    """
+    if q in desc_tokens:
+        return True
+    if len(q) < 2 or not "가" <= q[0] <= "힣":
+        return False
+    return any(q[:2] in d for d in desc_tokens)
 
 
 def _first_line(text: str, limit: int = 120) -> str:
@@ -122,7 +140,7 @@ def _score(tool, server: str, query_tokens: list[str]) -> int:
             score += 2
         if q in arg_t:
             score += 1
-        if q in desc_t:
+        if _in_description(q, desc_t):
             score += 1
     return score
 
@@ -190,27 +208,32 @@ def make_search_tool(deferred: list, tool_servers: dict[str, str]) -> Structured
     )
 
 
+def _loaded_names(msg) -> list[str]:
+    """Names on the marker line of one ``search_tools`` result, else ``[]``."""
+    if not isinstance(msg, ToolMessage):
+        return []
+    if getattr(msg, "name", None) not in (None, SEARCH_TOOL_NAME):
+        return []
+    content = msg.content
+    if isinstance(content, list):
+        content = "\n".join(
+            str(c.get("text", "")) if isinstance(c, dict) else str(c) for c in content
+        )
+    if not isinstance(content, str):
+        return []
+    m = _MARKER_RE.search(content)
+    if not m:
+        return []
+    return [n.strip() for n in m.group(1).split(",") if n.strip()]
+
+
 def discovered_from_messages(messages: list, deferred_names) -> list[str]:
     """Names loaded by earlier ``search_tools`` calls, in first-seen order."""
     allowed = set(deferred_names)
     seen: list[str] = []
     for msg in messages or []:
-        if not isinstance(msg, ToolMessage):
-            continue
-        if getattr(msg, "name", None) not in (None, SEARCH_TOOL_NAME):
-            continue
-        content = msg.content
-        if isinstance(content, list):
-            content = "\n".join(
-                str(c.get("text", "")) if isinstance(c, dict) else str(c) for c in content
-            )
-        if not isinstance(content, str):
-            continue
-        m = _MARKER_RE.search(content)
-        if not m:
-            continue
-        for name in (n.strip() for n in m.group(1).split(",")):
-            if name and name in allowed and name not in seen:
+        for name in _loaded_names(msg):
+            if name in allowed and name not in seen:
                 seen.append(name)
     return seen
 
@@ -218,7 +241,8 @@ def discovered_from_messages(messages: list, deferred_names) -> list[str]:
 def visible_tools(all_tools: list, ts_cfg: dict, discovered: list[str]) -> list:
     """Tools to bind: core (in original order), then discovered (in discovery order).
 
-    Appending discovered tools keeps the cached prompt prefix stable across turns.
+    Appending keeps the core definitions identical across turns. Loading a tool
+    still changes the tools array, so see ``with_cache_breakpoint``.
     """
     core_names = set(ts_cfg["core"])
     by_name = {t.name: t for t in all_tools}
@@ -227,6 +251,69 @@ def visible_tools(all_tools: list, ts_cfg: dict, discovered: list[str]) -> list:
         t = by_name.get(name)
         if t is not None and name not in core_names:
             out.append(t)
+    return out
+
+
+def with_cache_breakpoint(tools: list, ts_cfg: dict, cache_control: dict) -> list:
+    """Converse only: copy of ``tools`` with a ``cachePoint`` inside the core.
+
+    Loading a tool changes the tools array and so misses the later breakpoints.
+    This one lets the core tool definitions still be read from the Claude cache.
+    It goes before the last core tool (``search_tools``): on Bedrock, a breakpoint
+    on the last tool of a request was not read back once more tools followed it.
+    """
+    core_names = set(ts_cfg["core"])
+    end = sum(1 for t in tools if t.name in core_names) - 1
+    if end < 1:
+        return tools
+    point = {"type": "default"}
+    ttl = cache_control.get("ttl")
+    if ttl and ttl != "5m":
+        point["ttl"] = ttl
+    return [*tools[:end], {"cachePoint": point}, *tools[end:]]
+
+
+def native_tools(all_tools: list, ts_cfg: dict, cache_control: dict) -> list[dict]:
+    """Every tool in Anthropic format, the deferred ones with ``defer_loading``.
+
+    The list is the same on every call, so loading a tool does not touch the
+    cached prefix. The breakpoint goes on the last tool that is not deferred.
+    """
+    from langchain_aws.function_calling import convert_to_anthropic_tool
+
+    core_names = set(ts_cfg["core"])
+    by_name = {t.name: t for t in all_tools}  # the API rejects duplicate names
+    core = [dict(convert_to_anthropic_tool(t)) for n, t in by_name.items() if n in core_names]
+    deferred = [
+        {**convert_to_anthropic_tool(t), "defer_loading": True}
+        for n, t in by_name.items()
+        if n not in core_names
+    ]
+    if core:
+        core[-1]["cache_control"] = dict(cache_control)
+    return [*core, *deferred]
+
+
+def as_tool_references(messages: list, history: list, ts_cfg: dict) -> list:
+    """Model view in which ``search_tools`` results are ``tool_reference`` blocks.
+
+    ``history`` is the unmodified State, so a result that was cleared or capped
+    in ``messages`` still loads its tools. State itself keeps the text form,
+    which the Converse path and ``discovered_from_messages`` read.
+    """
+    deferred = set(ts_cfg["deferred"])
+    loaded = {}
+    for msg in history:
+        # A tool that is no longer selected must not be referenced (API error).
+        names = [n for n in _loaded_names(msg) if n in deferred]
+        if names:
+            loaded[msg.tool_call_id] = names
+    out = []
+    for msg in messages:
+        if isinstance(msg, ToolMessage) and msg.tool_call_id in loaded:
+            refs = [{"type": "tool_reference", "tool_name": n} for n in loaded[msg.tool_call_id]]
+            msg = ToolMessage(content=refs, tool_call_id=msg.tool_call_id)
+        out.append(msg)
     return out
 
 
