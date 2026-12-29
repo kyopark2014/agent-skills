@@ -172,6 +172,34 @@ def get_korea_weather_mcp_url() -> str | None:
     return _runtime_mcp_url_from_arn(arn, r)
 
 
+def get_local_proxy_mcp_url() -> str | None:
+    """Streamable-HTTP URL for local-proxy AgentCore Runtime MCP (IAM SigV4)."""
+    configured = (
+        config.get("local_proxy_mcp_url")
+        or os.environ.get("local_proxy_mcp_url")
+        or os.environ.get("LOCAL_PROXY_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    arn = (
+        config.get("local_proxy_mcp_runtime_arn")
+        or os.environ.get("local_proxy_mcp_runtime_arn")
+        or os.environ.get("LOCAL_PROXY_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        return None
+    r = (
+        config.get("local_proxy_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    return _runtime_mcp_url_from_arn(arn, r)
+
+
 def get_youtube_advisor_mcp_url() -> str | None:
     """Streamable-HTTP URL for youtube-advisor AgentCore Runtime MCP (IAM SigV4)."""
     configured = (
@@ -811,6 +839,32 @@ def load_config(mcp_type):
         return {
             "mcpServers": {
                 "korea-weather": {
+                    "type": "streamable_http",
+                    "url": mcp_url,
+                    "auth_type": "aws_sigv4",
+                    "auth_region": auth_region,
+                    "auth_service": "bedrock-agentcore",
+                }
+            }
+        }
+
+    elif mcp_type in ("local-proxy", "local_proxy"):
+        mcp_url = get_local_proxy_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "local-proxy MCP skipped: local_proxy_mcp_url / "
+                "local_proxy_mcp_runtime_arn not configured."
+            )
+            return {}
+        auth_region = (
+            config.get("local_proxy_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
+        return {
+            "mcpServers": {
+                "local-proxy": {
                     "type": "streamable_http",
                     "url": mcp_url,
                     "auth_type": "aws_sigv4",
