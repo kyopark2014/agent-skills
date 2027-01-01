@@ -2395,6 +2395,11 @@ async def call_model(state: State, config):
         ):
             messages = chat.sanitize_adaptive_thinking_messages(messages)
 
+        # Bedrock Converse reasoning_content (including Ergo redacted bytes)
+        # cannot be replayed to Anthropic Messages, ChatBedrock Invoke, or OpenAI.
+        if chat.uses_anthropic_or_openai_chat(chatModel):
+            messages = chat.strip_bedrock_reasoning_for_anthropic_openai(messages)
+
         if use_bedrock_cache:
             system_msg = _system_message_with_bedrock_cache(system)
         elif use_gpt_cache:

@@ -9,3 +9,5 @@ application/data/
 graph/corpus/
 graph/out/
 graph/graphify-out/
+.claude/
+.pytest_cache/
