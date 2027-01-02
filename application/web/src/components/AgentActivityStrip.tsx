@@ -88,14 +88,13 @@ export function ContextBar({
   // Bar scale: the full context window (like Claude Code); fall back to the used total.
   const total = Math.max(context.context_window || context.total, 1);
   const parts = PART_ORDER.filter((k) => (context.parts[k] ?? 0) > 0);
+  const title = context.context_window
+    ? `컨텍스트 ${context.total.toLocaleString()} tokens (${((context.total / context.context_window) * 100).toFixed(1)}% of ${fmt(context.context_window)})`
+    : `컨텍스트 ${context.total.toLocaleString()} tokens`;
   return (
     <div className="agent-context" aria-label="Context breakdown">
       <div className="agent-context-head">
-        <span className="agent-context-sub">
-          도구 {context.tool_count}개
-          {context.reported_input != null ? ` · 실제 입력 ${fmt(context.reported_input)} tokens` : ""}
-          {context.cache_read ? ` · 캐시 적중 ${fmt(context.cache_read)} tokens` : ""}
-        </span>
+        <span className="agent-context-title">{title}</span>
         {compactTaskId && (
           <button
             type="button"
@@ -106,6 +105,11 @@ export function ContextBar({
             {compacting ? "Compact…" : "Compact"}
           </button>
         )}
+      </div>
+      <div className="agent-context-sub">
+        도구 {context.tool_count}개
+        {context.reported_input != null ? ` · 실제 입력 ${fmt(context.reported_input)} tokens` : ""}
+        {context.cache_read ? ` · 캐시 적중 ${fmt(context.cache_read)} tokens` : ""}
       </div>
       {(compactMsg || compactedTotal != null) && (
         <div className="agent-context-compact">

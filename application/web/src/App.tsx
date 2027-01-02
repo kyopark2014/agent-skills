@@ -20,7 +20,7 @@ import {
   stabilizeMessageKeys,
 } from "./services/messageService";
 import { api } from "./api";
-import type { AppConfig, Message, Task } from "./types";
+import type { AppConfig, ContextBreakdown, Message, Task } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { ChatThread } from "./components/ChatThread";
 import { ChatInput } from "./components/ChatInput";
@@ -49,6 +49,18 @@ type QueuedMessage = {
   text: string;
   files: string[];
 };
+
+function latestContextFromMessages(messages: Message[]): ContextBreakdown | undefined {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const events = messages[i].tool_events ?? [];
+    for (let j = events.length - 1; j >= 0; j -= 1) {
+      if (events[j].type !== "context") continue;
+      const raw = events[j].data as unknown;
+      if (raw && typeof raw === "object") return raw as ContextBreakdown;
+    }
+  }
+  return undefined;
+}
 
 const MOBILE_BREAKPOINT_PX = 768;
 const BOOT_ERROR_MESSAGE =
@@ -130,6 +142,7 @@ export default function App() {
   );
   const activeTask = selectedTask ?? draftTask;
   const activeStream = getStreamForTask(activeTaskId);
+  const latestContext = activeStream.context ?? latestContextFromMessages(messages);
   const lastMessage = messages[messages.length - 1];
   const recoveryKey = lastMessage
     ? `${activeTaskId}:${lastMessage.id}:${lastMessage.status ?? "complete"}:${lastMessage.content.length}:${lastMessage.tool_events?.length ?? 0}`
@@ -1023,7 +1036,8 @@ export default function App() {
                 waiting={showWaiting}
                 streamEvents={activeStream.streamEvents}
                 streamText={activeStream.streamText}
-                context={activeStream.context}
+                context={latestContext}
+                compactTaskId={activeTaskId && !showWaiting ? activeTaskId : undefined}
                 queuedMessages={activeQueuedMessages}
                 queuePaused={activeQueuePaused}
                 onRemoveQueued={handleRemoveQueued}
