@@ -90,6 +90,8 @@ function ContextUsageButton({
   compactTaskId?: string;
 }) {
   const [open, setOpen] = useState(false);
+  // The popover stays mounted (hidden) after first open to keep Compact progress and result.
+  const [mounted, setMounted] = useState(false);
   const [compacted, setCompacted] = useState<ContextBreakdown | null>(null);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
   const rootRef = useRef<HTMLDivElement>(null);
@@ -111,6 +113,7 @@ function ContextUsageButton({
 
   const openPopover = useCallback(() => {
     clearCloseTimer();
+    setMounted(true);
     setOpen(true);
   }, [clearCloseTimer]);
 
@@ -214,12 +217,12 @@ function ContextUsageButton({
       >
         {label}
       </button>
-      {open
+      {mounted
         ? createPortal(
             <div
               ref={popoverRef}
               className="chat-context-popover"
-              style={popoverStyle}
+              style={open ? popoverStyle : { display: "none" }}
               role="dialog"
               aria-label="컨텍스트 상세"
               onMouseEnter={openPopover}
@@ -838,6 +841,7 @@ export function ChatInput({
           <div className="chat-input-actions">
             {context ? (
               <ContextUsageButton
+                key={taskId ?? undefined}
                 context={context}
                 compactTaskId={waiting ? undefined : compactTaskId}
               />

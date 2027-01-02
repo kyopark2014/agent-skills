@@ -94,11 +94,9 @@ export function ConfigDrawer({
             window.innerWidth - pad * 2,
           )
         : Math.min(280, window.innerWidth - pad * 2);
-      const composer = anchorEl.closest(".chat-input-wrap")?.getBoundingClientRect();
-      const alignRight = isMenu && composer ? composer.right : rect.right;
       const anchorTop = rect.top;
       const menuGap = isMenu ? 6 : gap;
-      const left = Math.max(pad, Math.min(alignRight - width, window.innerWidth - width - pad));
+      const left = Math.max(pad, Math.min(rect.right - width, window.innerWidth - width - pad));
       const rowHeight = isMenu ? 26 : 36;
       const chrome = isMenu ? 12 : 56;
       const maxHeight = Math.max(120, Math.min(preferred, anchorTop - menuGap - pad));

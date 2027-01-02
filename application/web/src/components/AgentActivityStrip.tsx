@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { ContextBreakdown, ToolEvent } from "../types";
 import { deriveAgentActivity } from "../utils/agentActivity";
@@ -53,6 +53,12 @@ export function ContextBar({
   const [compactedTotal, setCompactedTotal] = useState<number | null>(null);
   // After Compact, show the recomputed message parts (system/tool defs are kept).
   const context = contextProp;
+  // A new run makes the previous Compact result stale.
+  useEffect(() => {
+    if (compactTaskId) return;
+    setCompactMsg("");
+    setCompactedTotal(null);
+  }, [compactTaskId]);
   const onCompact = async () => {
     if (!compactTaskId || compacting) return;
     setCompacting(true);

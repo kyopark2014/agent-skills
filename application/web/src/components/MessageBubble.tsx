@@ -22,6 +22,8 @@ interface Props {
   live?: boolean;
   /** ISO timestamp shown on hover with the copy action. */
   createdAt?: string;
+  /** True while a recovered record is still being generated. */
+  inProgress?: boolean;
 }
 
 interface ContextMenuState {
@@ -509,7 +511,7 @@ function formatMessageTime(value: string | undefined): { label: string; dateTime
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
   const now = new Date();
-  const time = date.toLocaleTimeString("en-US", {
+  const time = date.toLocaleTimeString("ko-KR", {
     hour: "numeric",
     minute: "2-digit",
     hour12: true,
@@ -555,11 +557,7 @@ function MessageActions({
 }) {
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
-  const fallbackTimeRef = useRef<string | null>(null);
-  if (!createdAt && !fallbackTimeRef.current) {
-    fallbackTimeRef.current = new Date().toISOString();
-  }
-  const time = formatMessageTime(createdAt || fallbackTimeRef.current || undefined);
+  const time = formatMessageTime(createdAt);
 
   useEffect(() => {
     return () => {
@@ -813,6 +811,7 @@ function MessageBubbleBody({
   toolEvents = [],
   live = false,
   createdAt,
+  inProgress = false,
 }: Props) {
   const visibleEvents = filterSupersededTextEvents(toolEvents, content);
   const hasTimelineText = visibleEvents.some((event) => event.type === "text");
@@ -822,7 +821,7 @@ function MessageBubbleBody({
   );
   const showTrailingContent = normalizedContent.length > 0 && !contentCoveredByTimeline;
   const assistantActions =
-    role === "assistant" ? (
+    role === "assistant" && !live && !inProgress ? (
       <MessageActions
         copyText={collectAssistantCopyText(content, toolEvents)}
         createdAt={createdAt}
@@ -875,6 +874,7 @@ export function MessageFromRecord({ message }: { message: Message }) {
       images={message.images}
       toolEvents={message.tool_events}
       createdAt={message.created_at}
+      inProgress={message.status === "streaming"}
     />
   );
 }
