@@ -323,3 +323,23 @@ export function DocumentsIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function ContextUsageIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M8 2.25V8h5.75" />
+    </svg>
+  );
+}

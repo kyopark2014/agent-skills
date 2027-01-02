@@ -33,6 +33,8 @@ import {
   getSidebarWidth,
   setSidebarCollapsed as persistSidebarCollapsed,
   setSidebarWidth as persistSidebarWidth,
+  getShowContextUsage,
+  setShowContextUsage,
 } from "./sidebarSettings";
 import { dismissMcpAppFullscreen } from "./mcpAppDisplay";
 
@@ -78,6 +80,7 @@ export default function App() {
   const [userId, setUserId] = useState<string | null>(null);
   const [llmGatewayReady, setLlmGatewayReady] = useState(false);
   const [knowledgeGraphEnabled, setKnowledgeGraphEnabled] = useState(true);
+  const [showContextUsage, setShowContextUsageState] = useState(getShowContextUsage);
   const [authReady, setAuthReady] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -984,6 +987,11 @@ export default function App() {
         onPatchTask={handlePatchTask}
         onDeleteTask={handleDeleteTask}
         onLogout={handleLogout}
+        showContextUsage={showContextUsage}
+        onToggleContextUsage={(show) => {
+          setShowContextUsage(show);
+          setShowContextUsageState(show);
+        }}
         knowledgeGraphEnabled={knowledgeGraphEnabled}
         onPatchKnowledgeGraphEnabled={async (enabled) => {
           setKnowledgeGraphEnabled(enabled);
@@ -1024,6 +1032,7 @@ export default function App() {
           <ChatThread
             messages={messages}
             streaming={showWaiting}
+            showContextUsage={showContextUsage}
             loading={messagesLoading}
             streamText={activeStream.streamText}
             streamEvents={activeStream.streamEvents}

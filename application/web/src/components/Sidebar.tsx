@@ -30,6 +30,7 @@ import {
   SidebarToggleIcon,
   SkillIcon,
   CloseIcon,
+  ContextUsageIcon,
 } from "./SidebarIcons";
 
 type DrawerKind =
@@ -65,6 +66,8 @@ interface Props {
   onPatchTask: (taskId: string, patch: Partial<Task>) => void | Promise<void>;
   onDeleteTask: (taskId: string) => void;
   onLogout: () => void;
+  showContextUsage: boolean;
+  onToggleContextUsage: (show: boolean) => void;
   knowledgeGraphEnabled?: boolean;
   onPatchKnowledgeGraphEnabled?: (enabled: boolean) => void | Promise<void>;
   onOpenDashboard?: () => void;
@@ -90,6 +93,8 @@ export function Sidebar({
   onPatchTask,
   onDeleteTask,
   onLogout,
+  showContextUsage,
+  onToggleContextUsage,
   knowledgeGraphEnabled = true,
   onPatchKnowledgeGraphEnabled,
   onOpenDashboard,
@@ -749,6 +754,18 @@ export function Sidebar({
                     onPatchTask(activeTask.id, {
                       memory_enabled: e.target.checked,
                     });
+                    handleSettingApplied();
+                  }}
+                />
+              </label>
+              <label className="sidebar-menu-btn settings-toggle">
+                <ContextUsageIcon className="sidebar-icon" />
+                <span>Context Usage</span>
+                <input
+                  type="checkbox"
+                  checked={showContextUsage}
+                  onChange={(e) => {
+                    onToggleContextUsage(e.target.checked);
                     handleSettingApplied();
                   }}
                 />

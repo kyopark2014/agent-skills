@@ -10,6 +10,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ContextBreakdown, Message, ToolEvent } from "../types";
+import { ContextBar, fmt } from "./AgentActivityStrip";
 import { MermaidBlock } from "./MermaidBlock";
 import { ToolTimeline } from "./ToolTimeline";
 
@@ -24,6 +25,10 @@ interface Props {
   createdAt?: string;
   /** True while a recovered record is still being generated. */
   inProgress?: boolean;
+  /** Show this reply's context breakdown. */
+  showContext?: boolean;
+  /** Set on the latest reply only: shows the Compact button. */
+  compactTaskId?: string;
 }
 
 interface ContextMenuState {
@@ -799,9 +804,45 @@ function extractContext(events: ToolEvent[]): {
   return { rest: events.filter((e) => e.type !== "context"), context };
 }
 
+function MessageContext({
+  context: persisted,
+  compactTaskId,
+}: {
+  context: ContextBreakdown;
+  compactTaskId?: string;
+}) {
+  // Breakdown recomputed by Compact; shown in both the summary line and the bar.
+  const [compacted, setCompacted] = useState<ContextBreakdown | null>(null);
+  const context = compacted ?? persisted;
+  return (
+    <div className="message-context-row">
+      <details className="message-context">
+        <summary>
+          컨텍스트 구성 = {context.total.toLocaleString()} tokens
+          {context.context_window
+            ? ` (${((context.total / context.context_window) * 100).toFixed(1)}% of ${fmt(context.context_window)})`
+            : ""}
+        </summary>
+        <ContextBar
+          context={context}
+          compactTaskId={compactTaskId}
+          onContextChange={setCompacted}
+        />
+      </details>
+    </div>
+  );
+}
+
 export function MessageBubble(props: Props) {
-  const { rest } = extractContext(props.toolEvents ?? []);
-  return <MessageBubbleBody {...props} toolEvents={rest} />;
+  const { rest, context } = extractContext(props.toolEvents ?? []);
+  const bubble = <MessageBubbleBody {...props} toolEvents={rest} />;
+  if (!props.showContext || !context || props.role !== "assistant" || props.live) return bubble;
+  return (
+    <>
+      {bubble}
+      <MessageContext context={context} compactTaskId={props.compactTaskId} />
+    </>
+  );
 }
 
 function MessageBubbleBody({
@@ -866,9 +907,19 @@ function MessageBubbleBody({
   );
 }
 
-export function MessageFromRecord({ message }: { message: Message }) {
+export function MessageFromRecord({
+  message,
+  showContext,
+  compactTaskId,
+}: {
+  message: Message;
+  showContext?: boolean;
+  compactTaskId?: string;
+}) {
   return (
     <MessageBubble
+      showContext={showContext}
+      compactTaskId={compactTaskId}
       role={message.role}
       content={message.content}
       images={message.images}

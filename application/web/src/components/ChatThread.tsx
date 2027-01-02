@@ -18,6 +18,8 @@ interface Props {
   taskTitle: string;
   onMenuClick?: () => void;
   sidebarHidden?: boolean;
+  /** Show the context breakdown under each reply. */
+  showContextUsage?: boolean;
   footer?: ReactNode;
 }
 
@@ -30,6 +32,7 @@ export function ChatThread({
   taskTitle,
   onMenuClick,
   sidebarHidden = false,
+  showContextUsage = false,
   footer,
 }: Props) {
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -98,8 +101,15 @@ export function ChatThread({
               </p>
             </div>
           )}
-          {messages.map((m) => (
-            <MessageFromRecord key={m.id} message={m} />
+          {messages.map((m, i) => (
+            <MessageFromRecord
+              key={m.id}
+              message={m}
+              showContext={showContextUsage}
+              compactTaskId={
+                taskId && !streaming && i === messages.length - 1 ? taskId : undefined
+              }
+            />
           ))}
           {streaming && messages[messages.length - 1]?.status === "streaming" && (
             <div className="message-row assistant">
