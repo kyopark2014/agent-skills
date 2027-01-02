@@ -21,6 +21,8 @@ import {
 } from "../pendingLoadFile";
 import type { ContextBreakdown, ToolEvent } from "../types";
 import { AgentActivityStrip } from "./AgentActivityStrip";
+import { ConfigDrawer } from "./ConfigDrawer";
+import { ChevronIcon } from "./SidebarIcons";
 
 interface QueuedMessage {
   id: string;
@@ -50,6 +52,11 @@ interface Props {
   /** Prefill the composer once, for a task started from an existing upload. */
   draft?: { taskId: string; text: string } | null;
   onDraftApplied?: () => void;
+  /** Model picker shown next to the send button. */
+  modelName?: string;
+  modelOptions?: string[];
+  modelTitle?: string;
+  onModelChange?: (model: string) => void;
 }
 
 const LOAD_ACCEPT =
@@ -81,7 +88,13 @@ export function ChatInput({
   taskId = null,
   draft = null,
   onDraftApplied,
+  modelName = "",
+  modelOptions = [],
+  modelTitle = "Model",
+  onModelChange,
 }: Props) {
+  const [modelOpen, setModelOpen] = useState(false);
+  const modelBtnRef = useRef<HTMLButtonElement>(null);
   const [value, setValue] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{
@@ -649,39 +662,68 @@ export function ChatInput({
               )}
             </button>
           </div>
-          {waiting ? (
-            <button
-              className="chat-send-btn is-waiting"
-              type="button"
-              aria-label="응답 중지"
-              aria-busy="true"
-              onClick={() => onStop?.()}
-            >
-              <span className="chat-send-progress" aria-hidden="true" />
-              <span className="chat-send-stop" aria-hidden="true" />
-            </button>
-          ) : (
-            <button
-              className="chat-send-btn"
-              type="submit"
-              aria-label="전송"
-              disabled={!canSend}
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                <path
-                  d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          )}
+          <div className="chat-input-actions">
+            {onModelChange && (
+              <button
+                ref={modelBtnRef}
+                type="button"
+                className="chat-model-btn"
+                title={modelName || "Model"}
+                aria-label={`모델 선택: ${modelName || "Model"}`}
+                aria-haspopup="dialog"
+                aria-expanded={modelOpen}
+                onClick={() => setModelOpen((open) => !open)}
+              >
+                <span>{modelName.replace(/^(Claude|OpenAI) /, "") || "Model"}</span>
+                <ChevronIcon className="chat-model-chevron" />
+              </button>
+            )}
+            {waiting ? (
+              <button
+                className="chat-send-btn is-waiting"
+                type="button"
+                aria-label="응답 중지"
+                aria-busy="true"
+                onClick={() => onStop?.()}
+              >
+                <span className="chat-send-progress" aria-hidden="true" />
+                <span className="chat-send-stop" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                className="chat-send-btn"
+                type="submit"
+                aria-label="전송"
+                disabled={!canSend}
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
       </form>
       {menu}
+      {modelOpen && onModelChange && (
+        <ConfigDrawer
+          title={modelTitle}
+          options={modelOptions}
+          selected={modelName ? [modelName] : []}
+          mode="single"
+          side="above"
+          anchorEl={modelBtnRef.current}
+          onChange={(next) => next[0] && onModelChange(next[0])}
+          onClose={() => setModelOpen(false)}
+        />
+      )}
     </div>
   );
 }

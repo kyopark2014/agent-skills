@@ -24,7 +24,6 @@ import {
   LogoutIcon,
   McpIcon,
   MemoryIcon,
-  ModelIcon,
   NewTaskIcon,
   SearchIcon,
   SettingsIcon,
@@ -36,7 +35,6 @@ import {
 type DrawerKind =
   | "skill"
   | "mcp"
-  | "model"
   | "appearance"
   | "knowledge"
   | null;
@@ -103,7 +101,6 @@ export function Sidebar({
 }: Props) {
   const skillBtnRef = useRef<HTMLButtonElement>(null);
   const mcpBtnRef = useRef<HTMLButtonElement>(null);
-  const modelBtnRef = useRef<HTMLButtonElement>(null);
   const appearanceBtnRef = useRef<HTMLButtonElement>(null);
   const knowledgeBtnRef = useRef<HTMLButtonElement>(null);
   const settingsSectionRef = useRef<HTMLDivElement>(null);
@@ -140,8 +137,6 @@ export function Sidebar({
   const regularTasks = visibleTasks.filter((task) => !task.pinned);
   const llmGatewayEnabled = activeTask?.llm_gateway_enabled ?? false;
   const gatewayModels = config?.gateway_models ?? [];
-  const modelOptions =
-    llmGatewayEnabled && gatewayModels.length > 0 ? gatewayModels : (config?.models ?? []);
 
   function collapseSettings() {
     setSettingsExpanded(false);
@@ -642,28 +637,6 @@ export function Sidebar({
           )}
         </div>
 
-        <button
-          ref={modelBtnRef}
-          type="button"
-          className={`sidebar-menu-btn${drawer === "model" ? " is-active" : ""}`}
-          aria-expanded={drawer === "model"}
-          aria-haspopup="dialog"
-          title={modelName || "Model"}
-          disabled={!activeTask}
-          onClick={() => {
-            setSettingsExpanded(false);
-            setLlmGatewayOpen(false);
-            if (drawer === "model") {
-              onCloseDrawer();
-            } else {
-              onOpenDrawer("model");
-            }
-          }}
-        >
-          <ModelIcon className="sidebar-icon" />
-          <span>{modelName || "Model"}</span>
-        </button>
-
         <div
           ref={settingsSectionRef}
           className={`sidebar-section${settingsExpanded ? " is-expanded" : ""}`}
@@ -928,19 +901,6 @@ export function Sidebar({
               />
             ) : null
           }
-        />
-      )}
-      {drawer === "model" && config && activeTask && (
-        <ConfigDrawer
-          title={llmGatewayEnabled ? "Model (LLM Gateway)" : "Model"}
-          options={modelOptions}
-          selected={modelName ? [modelName] : []}
-          mode="single"
-          anchorEl={modelBtnRef.current}
-          onChange={(next) =>
-            activeTask && next[0] && onPatchTask(activeTask.id, { model_name: next[0] })
-          }
-          onClose={onCloseDrawer}
         />
       )}
       {drawer === "appearance" && (

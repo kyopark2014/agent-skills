@@ -2340,6 +2340,48 @@ a.chat-loaded-file-open:focus-visible {
   padding: 2px 2px 0;
 }
 
+.chat-input-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.chat-model-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.chat-model-btn:hover,
+.chat-model-btn[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.chat-model-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-model-chevron {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  transform: rotate(90deg);
+}
+
 .chat-send-btn {
   position: relative;
   width: 32px;

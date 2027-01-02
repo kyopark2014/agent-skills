@@ -10,6 +10,8 @@ interface Props {
   onChange: (next: string[]) => void;
   onClose: () => void;
   footer?: ReactNode;
+  /** "above" opens over the anchor, right-aligned (composer controls). */
+  side?: "beside" | "above";
 }
 
 function samePosition(
@@ -18,14 +20,14 @@ function samePosition(
     top: number;
     width: number;
     maxHeight: number;
-    placement: "right" | "left";
+    placement: "right" | "left" | "above";
   } | null,
   next: {
     left: number;
     top: number;
     width: number;
     maxHeight: number;
-    placement: "right" | "left";
+    placement: "right" | "left" | "above";
   },
 ): boolean {
   return Boolean(
@@ -47,6 +49,7 @@ export function ConfigDrawer({
   onChange,
   onClose,
   footer,
+  side = "beside",
 }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{
@@ -54,7 +57,7 @@ export function ConfigDrawer({
     top: number;
     width: number;
     maxHeight: number;
-    placement: "right" | "left";
+    placement: "right" | "left" | "above";
   } | null>(null);
 
   function toggle(option: string) {
@@ -77,6 +80,17 @@ export function ConfigDrawer({
     const preferred = Math.min(720, Math.floor(window.innerHeight - 16));
     const gap = 8;
     const pad = 8;
+
+    if (side === "above") {
+      const width = Math.min(280, window.innerWidth - pad * 2);
+      const left = Math.max(pad, Math.min(rect.right - width, window.innerWidth - width - pad));
+      const maxHeight = Math.max(120, Math.min(preferred, rect.top - gap - pad));
+      const height = Math.min(menuRef.current?.offsetHeight || 56 + options.length * 36, maxHeight);
+      const top = Math.max(pad, rect.top - gap - height);
+      const next = { left, top, width, maxHeight, placement: "above" as const };
+      setPosition((prev) => (samePosition(prev, next) ? prev : next));
+      return;
+    }
 
     const spaceRight = Math.max(0, window.innerWidth - rect.right - gap - pad);
     const spaceLeft = Math.max(0, rect.left - gap - pad);
