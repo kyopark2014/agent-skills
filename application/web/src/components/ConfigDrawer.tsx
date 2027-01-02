@@ -96,16 +96,17 @@ export function ConfigDrawer({
         : Math.min(280, window.innerWidth - pad * 2);
       const composer = anchorEl.closest(".chat-input-wrap")?.getBoundingClientRect();
       const alignRight = isMenu && composer ? composer.right : rect.right;
-      const anchorTop = isMenu && composer ? composer.top : rect.top;
+      const anchorTop = rect.top;
+      const menuGap = isMenu ? 6 : gap;
       const left = Math.max(pad, Math.min(alignRight - width, window.innerWidth - width - pad));
       const rowHeight = isMenu ? 26 : 36;
       const chrome = isMenu ? 12 : 56;
-      const maxHeight = Math.max(120, Math.min(preferred, anchorTop - gap - pad));
+      const maxHeight = Math.max(120, Math.min(preferred, anchorTop - menuGap - pad));
       const height = Math.min(
         menuRef.current?.offsetHeight || chrome + options.length * rowHeight,
         maxHeight,
       );
-      const top = Math.max(pad, anchorTop - gap - height);
+      const top = Math.max(pad, anchorTop - menuGap - height);
       const next = { left, top, width, maxHeight, placement: "above" as const };
       setPosition((prev) => (samePosition(prev, next) ? prev : next));
       return;
